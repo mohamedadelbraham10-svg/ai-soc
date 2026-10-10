@@ -1,0 +1,41 @@
+import 'dotenv/config';
+import { MongoClient } from 'mongodb';
+import { createApp } from './app.js';
+import { readConfig } from './config/env.js';
+import { UserRepository } from './db/users.js';
+import { ImportsRepository } from './modules/imports/imports.repository.js';
+import { PredictionsRepository } from './modules/predictions/predictions.repository.js';
+
+async function start(): Promise<void> {
+  const config = readConfig();
+  const mongoClient = new MongoClient(config.mongoUri);
+
+  await mongoClient.connect();
+  const db = mongoClient.db(config.mongoDb);
+  await new UserRepository(db).ensureIndexes();
+  const imports = new ImportsRepository(db);
+  await imports.ensureIndexes();
+  await imports.recoverInterruptedImports();
+  const predictions = new PredictionsRepository(db);
+  await predictions.ensureIndexes();
+
+  const app = createApp({ db, mongoClient, users: new UserRepository(db), imports, predictions, config });
+  const server = app.listen(config.port, '127.0.0.1', () => {
+    console.info(`AI-SOC API démarrée sur http://127.0.0.1:${config.port}`);
+  });
+
+  const shutdown = async () => {
+    server.close(async () => {
+      await mongoClient.close();
+      process.exit(0);
+    });
+  };
+
+  process.once('SIGINT', shutdown);
+  process.once('SIGTERM', shutdown);
+}
+
+start().catch((error: unknown) => {
+  console.error(error instanceof Error ? error.message : 'Échec du démarrage.');
+  process.exitCode = 1;
+});

@@ -1,0 +1,28 @@
+[project]
+name = "ai-soc-ml"
+version = "0.1.0"
+description = "Baseline offline Isolation Forest pour le contrat réseau AI-SOC"
+requires-python = ">=3.11"
+dependencies = [
+    "scikit-learn==1.9.1",
+    "numpy==2.5.3",
+    "scipy==1.18.1",
+    "joblib==1.6.0",
+    "narwhals==2.26.0",
+    "threadpoolctl==3.7.0",
+    "cloudpickle==3.1.2",
+    "fastapi>=0.115,<1.0",
+    "uvicorn>=0.30,<1.0",
+]
+
+[project.optional-dependencies]
+test = [
+    "httpx2>=2.0,<3.0",
+    "pytest>=8,<10",
+]
+
+[tool.ai-soc-ml]
+feature-contract = "ai-soc-flow-v1"
+preprocessing-version = "ai-soc-flow-v1"
+model-name = "isolation-forest"
+model-version = "v1"

@@ -1,0 +1,62 @@
+import type { ObjectId } from 'mongodb';
+
+export type PredictionResult = {
+  anomaly: boolean;
+  score: number;
+  threshold: number;
+};
+
+export type PredictionDocument = {
+  _id: ObjectId;
+  eventId: ObjectId;
+  importId: ObjectId;
+  model: 'isolation-forest-v1';
+  modelVersion: 'v1';
+  preprocessingVersion: string;
+  result: PredictionResult;
+  createdAt: Date;
+  triggeredBy: ObjectId;
+};
+
+export type PredictionDto = {
+  id: string;
+  eventId: string;
+  importId: string;
+  model: PredictionDocument['model'];
+  modelVersion: PredictionDocument['modelVersion'];
+  preprocessingVersion: string;
+  result: PredictionResult;
+  createdAt: string;
+  triggeredBy: string;
+};
+
+export type PredictionFilters = {
+  eventId?: ObjectId;
+  importId?: ObjectId;
+  anomaly?: boolean;
+  from?: Date;
+  to?: Date;
+};
+
+export type PredictionCursor = {
+  createdAt: Date;
+  id: ObjectId;
+};
+
+export type PredictionListOptions = {
+  filters: PredictionFilters;
+  limit: number;
+  before?: PredictionCursor;
+};
+
+export type PredictionPage = {
+  items: PredictionDto[];
+  nextCursor: string | null;
+};
+
+export interface PredictionsStore {
+  ensureIndexes(): Promise<void>;
+  create(input: Omit<PredictionDocument, '_id'>): Promise<PredictionDto>;
+  list(options: PredictionListOptions): Promise<PredictionPage>;
+  findById(id: ObjectId): Promise<PredictionDto | null>;
+}

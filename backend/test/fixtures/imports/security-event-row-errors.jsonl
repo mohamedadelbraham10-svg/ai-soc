@@ -1,0 +1,5 @@
+{"timestamp":"2026-09-25T10:00:00Z","event_type":"authentication_failure","severity":"high"}
+{"timestamp":"not-a-timestamp","event_type":"authentication_failure","severity":"high"}
+{"timestamp":"2026-09-25T10:02:00Z","event_type":"authentication_failure","severity":"high","source_ip":"999.1.1.1"}
+{"timestamp":"2026-09-25T10:03:00Z","event_type":"authentication_failure"}
+{invalid-json

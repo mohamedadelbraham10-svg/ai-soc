@@ -1,0 +1,33 @@
+import { z } from 'zod';
+
+export const analysisRequestSchema = z.object({
+  eventId: z.string().regex(/^[a-f\d]{24}$/i),
+}).strict();
+
+const optionalNonNegativeInteger = z.number().int().nonnegative().nullable();
+const optionalPort = z.number().int().min(0).max(65_535).nullable();
+
+export const mlAnalysisRequestSchema = z.object({
+  contract: z.literal('ai-soc-flow-v1'),
+  features: z.object({
+    source_port: optionalPort,
+    destination_port: optionalPort,
+    bytes: optionalNonNegativeInteger,
+    packets: optionalNonNegativeInteger,
+    duration_ms: z.number().finite().nonnegative().nullable(),
+    protocol: z.string().nullable(),
+  }).strict(),
+}).strict();
+
+export const mlPredictionResponseSchema = z.object({
+  contract: z.literal('ai-soc-flow-v1'),
+  model: z.literal('isolation-forest-v1'),
+  prediction: z.object({
+    anomaly: z.boolean(),
+    score: z.number().finite(),
+    threshold: z.number().finite(),
+  }).strict(),
+}).strict();
+
+export type AnalysisRequest = z.infer<typeof mlAnalysisRequestSchema>;
+export type MlPredictionResponse = z.infer<typeof mlPredictionResponseSchema>;

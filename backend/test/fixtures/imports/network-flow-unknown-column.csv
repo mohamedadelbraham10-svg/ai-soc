@@ -1,0 +1,2 @@
+timestamp,source_ip,destination_ip,protocol,command
+2026-09-25T10:00:00Z,192.0.2.10,198.51.100.20,tcp,do-not-run

@@ -1,0 +1,119 @@
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import App from './App';
+
+type MockResponse = {
+  ok: boolean;
+  status: number;
+  json: () => Promise<unknown>;
+};
+
+function response(status: number, body: unknown): MockResponse {
+  return { ok: status >= 200 && status < 300, status, json: async () => body };
+}
+
+const viewer = {
+  id: 'user-viewer', email: 'viewer@example.test', displayName: 'Lecteur', role: 'viewer' as const,
+};
+const admin = {
+  id: 'user-admin', email: 'admin@example.test', displayName: 'Administratrice', role: 'admin' as const,
+};
+
+describe('régressions Sprint 1 — authentification et rôles', () => {
+  beforeEach(() => window.history.replaceState({}, '', '/'));
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('redirige un visiteur non connecté vers le formulaire', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(response(401, {
+      error: { code: 'UNAUTHENTICATED', message: 'Authentification requise.' },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<App />);
+
+    expect(await screen.findByRole('heading', { name: 'Connexion' })).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith('/api/v1/auth/me', expect.objectContaining({ credentials: 'same-origin' }));
+  });
+
+  it('protège aussi la route des imports pour un visiteur non connecté', async () => {
+    window.history.replaceState({}, '', '/imports');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response(401, {
+      error: { code: 'UNAUTHENTICATED', message: 'Authentification requise.' },
+    })));
+
+    render(<App />);
+
+    expect(await screen.findByRole('heading', { name: 'Connexion' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Imports de données' })).not.toBeInTheDocument();
+  });
+
+  it('montre le message générique d’identifiants invalides', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(response(401, { error: { message: 'Authentification requise.' } }))
+      .mockResolvedValueOnce(response(401, { error: { message: 'Email ou mot de passe invalide.' } }));
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+
+    render(<App />);
+    await screen.findByRole('heading', { name: 'Connexion' });
+    await user.type(screen.getByLabelText('Adresse email'), 'unknown@example.test');
+    await user.type(screen.getByLabelText('Mot de passe'), 'wrong-password');
+    await user.click(screen.getByRole('button', { name: 'Se connecter' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Email ou mot de passe invalide.');
+  });
+
+  it('connecte l’utilisateur et conserve le marqueur CSRF sur le POST', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(response(401, { error: { message: 'Authentification requise.' } }))
+      .mockResolvedValueOnce(response(200, { user: viewer }));
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+
+    render(<App />);
+    await screen.findByRole('heading', { name: 'Connexion' });
+    await user.type(screen.getByLabelText('Adresse email'), viewer.email);
+    await user.type(screen.getByLabelText('Mot de passe'), 'a-long-test-password');
+    await user.click(screen.getByRole('button', { name: 'Se connecter' }));
+
+    expect(await screen.findByText('Bonjour Lecteur.')).toBeInTheDocument();
+    const requestInit = fetchMock.mock.calls[1]?.[1] as RequestInit;
+    expect(new Headers(requestInit.headers).get('X-CSRF-Guard')).toBe('1');
+  });
+
+  it('masque la route admin à viewer et la montre à admin', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(response(200, { user: viewer }));
+    vi.stubGlobal('fetch', fetchMock);
+    window.history.replaceState({}, '', '/admin');
+    const { unmount } = render(<App />);
+    expect(await screen.findByText('Bonjour Lecteur.')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'Espace administrateur' })).not.toBeInTheDocument());
+    unmount();
+
+    vi.unstubAllGlobals();
+    window.history.replaceState({}, '', '/admin');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response(200, { user: admin })));
+    render(<App />);
+    expect(await screen.findByRole('heading', { name: 'Espace administrateur' })).toBeInTheDocument();
+  });
+
+  it('ferme localement la session après un logout réussi', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/v1/auth/me') return response(200, { user: viewer });
+      if (url === '/api/v1/dashboard/summary') return response(200, { summary: { totalEvents: 0, totalPredictions: 0, anomalySignals: 0, normalPredictions: 0 } });
+      if (url === '/api/v1/auth/logout') return response(204, {});
+      return response(404, {});
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+
+    render(<App />);
+    expect(await screen.findByText('Bonjour Lecteur.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Se déconnecter' }));
+
+    expect(await screen.findByRole('heading', { name: 'Connexion' })).toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([url]) => String(url) === '/api/v1/auth/logout')).toBe(true);
+  });
+});

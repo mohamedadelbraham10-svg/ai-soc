@@ -1,0 +1,39 @@
+# Dépendances et sorties compilées
+**/node_modules/
+**/dist/
+**/coverage/
+**/.vite/
+**/.turbo/
+
+# Configuration locale et secrets
+**/.env
+**/.env.*
+!**/.env.example
+
+# Données locales et caches
+data/
+*.log
+.pytest_cache/
+__pycache__/
+*.egg-info/
+*.py[cod]
+.venv/
+venv/
+.cache/
+
+# Éditeurs et systèmes
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
+
+# Python virtual environments
+.venv/
+.venv-wsl/
+__pycache__/
+
+# Node modules
+node_modules/
+
+# Environment variables
+.env

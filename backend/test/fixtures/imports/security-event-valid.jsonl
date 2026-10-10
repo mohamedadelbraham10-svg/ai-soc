@@ -1,0 +1,2 @@
+{"timestamp":"2026-09-25T10:00:00Z","event_type":"authentication_failure","severity":"high","source_ip":"192.0.2.10","action":"blocked","message":"Échec de connexion"}
+{"timestamp":"2026-09-25T10:01:00+01:00","event_type":"policy_violation","severity":"medium","destination_ip":"2001:db8::5","action":"alerted"}
