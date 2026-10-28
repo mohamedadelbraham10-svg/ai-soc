@@ -37,3 +37,14 @@ node_modules/
 
 # Environment variables
 .env
+
+# CSV CIC-IDS2017 bruts, directement dans le dossier du jeu de données
+/datasets/CIC-IDS2017/*.csv
+
+# Rapports de préflight et d'expérience générés sous le répertoire expérimental
+/services/ml-api/experiments/**/preflight.json
+/services/ml-api/experiments/**/report.json
+
+# Autres sorties générées ciblées de l'expérience CIC-IDS2017
+/services/ml-api/experiments/**/validation_threshold_candidates.csv
+/services/ml-api/experiments/**/cic_ids2017_isolation_forest.joblib
