@@ -1,7 +1,7 @@
 import csv
 from contextlib import redirect_stderr
 from dataclasses import replace
-from datetime import datetime
+from datetime import date, datetime
 import hashlib
 import io
 import json
@@ -26,6 +26,7 @@ from ai_soc_ml.experiments.cic_ids2017.evaluation import feature_collision_repor
 from ai_soc_ml.experiments.cic_ids2017.dataset import (
     RECOGNIZED_ATTACK_LABELS,
     _parse_timestamp,
+    load_cic_csvs,
     TimestampValidationError,
 )
 from ai_soc_ml.experiments.cic_ids2017.runner import (
@@ -794,14 +795,14 @@ class CicIds2017EvaluationTests(unittest.TestCase):
         group = report["groups"][0]
         self.assertEqual(group["rows_by_partition"], {"train": 3, "validation": 1})
         self.assertEqual(group["labels"], ["BENIGN", "DOS HULK"])
-        self.assertEqual(group["rows_without_label"], 1)
+        self.assertEqual(group["rows_without_label"], 0)
         self.assertTrue(group["contradictory_labels"])
         self.assertFalse(report["includes_labels_or_metadata"])
         self.assertNotIn("203.0.113.91", json.dumps(report))
         self.assertNotIn("203.0.113.92", json.dumps(report))
         self.assertNotIn("203.0.113.93", json.dumps(report))
 
-    def test_collision_sensitivity_filters_all_partitions_without_mutating_records(self) -> None:
+    def test_collision_sensitivity_uses_only_train_and_validation_without_mutating_records(self) -> None:
         def record(
             day: int,
             row: int,
@@ -862,7 +863,11 @@ class CicIds2017EvaluationTests(unittest.TestCase):
             ]
             for partition, rows in partitions.items()
         }
-        collision_report = feature_collision_report(partitions)
+        diagnostic_partitions = {
+            "train": partitions["train"],
+            "validation": partitions["validation"],
+        }
+        collision_report = feature_collision_report(diagnostic_partitions)
         contradictory = [
             group for group in collision_report["groups"] if group["contradictory_labels"]
         ]
@@ -871,37 +876,69 @@ class CicIds2017EvaluationTests(unittest.TestCase):
         ]
         self.assertEqual(len(contradictory), 1)
         self.assertEqual(contradictory[0]["labels"], ["BENIGN", "DOS HULK"])
-        self.assertEqual(contradictory[0]["partitions"], ["test", "train", "validation"])
+        self.assertEqual(contradictory[0]["partitions"], ["train", "validation"])
         self.assertEqual(len(same_label), 1)
 
         train_fit_records = _training_records(partitions["train"])
         validation_records = _supervised_records(partitions["validation"])
-        test_records = _supervised_records(partitions["test"])
         validation_scores = [0.1, 0.2, 0.9, 0.1]
-        test_scores = [0.1, 0.2, 0.1, 0.9]
         threshold = 0.5
         validation_labels = [bool(item.is_attack) for item in validation_records]
-        test_labels = [bool(item.is_attack) for item in test_records]
         validation_metrics = evaluate_at_threshold(
             validation_labels, validation_scores, threshold
         )
-        test_metrics = evaluate_at_threshold(test_labels, test_scores, threshold)
         report = _collision_sensitivity_report(
-            partitions,
+            partitions["train"],
+            partitions["validation"],
             collision_report,
-            validation_records=validation_records,
             validation_scores=validation_scores,
-            test_records=test_records,
-            test_scores=test_scores,
             threshold=threshold,
             validation_metrics=validation_metrics,
-            test_metrics=test_metrics,
         )
 
-        for partition in ("train", "validation", "test"):
+        changed_test = [
+            replace(
+                item,
+                label="DOS HULK" if item.is_attack is False else "BENIGN",
+                is_attack=not item.is_attack,
+            )
+            for item in partitions["test"]
+        ]
+        changed_test_partitions = {
+            **diagnostic_partitions,
+            "test": changed_test,
+        }
+        self.assertEqual(
+            collision_report,
+            feature_collision_report(
+                {
+                    "train": changed_test_partitions["train"],
+                    "validation": changed_test_partitions["validation"],
+                }
+            ),
+        )
+        changed_report = _collision_sensitivity_report(
+            changed_test_partitions["train"],
+            changed_test_partitions["validation"],
+            collision_report,
+            validation_scores=validation_scores,
+            threshold=threshold,
+            validation_metrics=validation_metrics,
+        )
+        self.assertEqual(report, changed_report)
+        self.assertEqual(set(report["partitions"]), {"train", "validation"})
+        self.assertEqual(
+            report["contradictory_group_count_by_partition"],
+            {"train": 0, "validation": 1},
+        )
+
+        for partition in ("train", "validation"):
             item = report["partitions"][partition]
-            self.assertEqual(item["contradictory_groups_present"], 1)
-            expected_excluded = 1 if partition == "train" else 2
+            expected_excluded = 0 if partition == "train" else 2
+            self.assertEqual(
+                item["contradictory_groups_present"],
+                0 if expected_excluded == 0 else 1,
+            )
             self.assertEqual(
                 item["occurrences_in_contradictory_groups"],
                 expected_excluded,
@@ -918,10 +955,6 @@ class CicIds2017EvaluationTests(unittest.TestCase):
         self.assertEqual(
             report["partitions"]["validation"]["before_filter"]["metrics"],
             validation_metrics,
-        )
-        self.assertEqual(
-            report["partitions"]["test"]["before_filter"]["metrics"],
-            test_metrics,
         )
         self.assertEqual(
             report["partitions"]["validation"]["after_filter"]["rows_evaluable"],
@@ -1065,9 +1098,9 @@ class CicIds2017EvaluationTests(unittest.TestCase):
         self.assertEqual(
             threshold_arguments[0][0],
             [
-                index == 0 and day == 5 or index % 2 == 1
+                index % 2 == 1
                 for day in (4, 5)
-                for index in range(12)
+                for index in range(1, 12)
             ],
         )
         self.assertEqual(
@@ -1075,27 +1108,29 @@ class CicIds2017EvaluationTests(unittest.TestCase):
             [
                 0.1 if index % 2 == 0 else 0.9
                 for _day in (4, 5)
-                for index in range(12)
+                for index in range(1, 12)
             ],
         )
         self.assertEqual(len(fit_records), 14)
         self.assertTrue(all(item.timestamp.day == 3 for item in fit_records))
 
         sensitivity = report["collision_sensitivity_analysis"]
-        self.assertEqual(sensitivity["contradictory_group_count_global"], 1)
-        self.assertIn("descriptive", sensitivity["purpose"].lower())
-        self.assertIn("including the test", sensitivity["identification_scope_note"])
+        self.assertEqual(
+            sensitivity["contradictory_group_count_by_partition"],
+            {"train": 0, "validation": 1},
+        )
+        self.assertIn("validation-only", sensitivity["purpose"].lower())
+        self.assertIn(
+            "independently within train and validation",
+            sensitivity["identification_scope_note"],
+        )
         validation_sensitivity = sensitivity["partitions"]["validation"]
-        test_sensitivity = sensitivity["partitions"]["test"]
         self.assertEqual(validation_sensitivity["occurrences_in_contradictory_groups"], 2)
-        self.assertEqual(validation_sensitivity["supervised_occurrences_excluded"], 2)
-        self.assertEqual(test_sensitivity["occurrences_in_contradictory_groups"], 2)
-        self.assertEqual(test_sensitivity["supervised_occurrences_excluded"], 2)
+        self.assertEqual(validation_sensitivity["supervised_occurrences_excluded"], 0)
         self.assertEqual(validation_sensitivity["before_filter"]["metrics"], report["validation_metrics"])
-        self.assertEqual(test_sensitivity["before_filter"]["metrics"], report["test_metrics"])
         self.assertEqual(
             validation_sensitivity["after_filter"]["rows_evaluable"],
-            validation_sensitivity["before_filter"]["rows_evaluable"] - 2,
+            validation_sensitivity["before_filter"]["rows_evaluable"],
         )
         expected_sensitivity_labels = [
             index % 2 == 1
@@ -1125,7 +1160,7 @@ class CicIds2017EvaluationTests(unittest.TestCase):
         )
         self.assertEqual(
             sensitivity["partitions"]["train"]["after_filter"]["rows_evaluable"],
-            sensitivity["partitions"]["train"]["before_filter"]["rows_evaluable"] - 1,
+            sensitivity["partitions"]["train"]["before_filter"]["rows_evaluable"],
         )
 
     def test_labels_do_not_change_training_or_features(self) -> None:
@@ -1236,6 +1271,206 @@ class CicIds2017EvaluationTests(unittest.TestCase):
                     ("score", {6, 7}),
                 ],
             )
+
+    def test_test_labels_cannot_change_pretest_diagnostics_or_threshold(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            original_root = root / "original"
+            relabeled_root = root / "relabeled"
+            original_root.mkdir()
+            relabeled_root.mkdir()
+            for day in range(3, 8):
+                original_rows = []
+                relabeled_rows = []
+                for index in range(12):
+                    label = "BENIGN" if day == 3 or index % 2 == 0 else "DoS Hulk"
+                    original_rows.append(make_row(day, index + day * 100, label))
+                    if day in (6, 7):
+                        label = "BENIGN"
+                    relabeled_rows.append(make_row(day, index + day * 100, label))
+                if day == 3:
+                    original_rows.append(make_row(day, 9000, "BENIGN"))
+                    relabeled_rows.append(make_row(day, 9000, "BENIGN"))
+                elif day == 4:
+                    original_rows.append(make_row(day, 9100, "BENIGN"))
+                    relabeled_rows.append(make_row(day, 9100, "BENIGN"))
+                elif day == 5:
+                    original_rows.append(make_row(day, 9100, "DoS Hulk"))
+                    relabeled_rows.append(make_row(day, 9100, "DoS Hulk"))
+                elif day == 6:
+                    original_rows.append(make_row(day, 9000, "DoS Hulk"))
+                    relabeled_rows.append(make_row(day, 9000, "BENIGN"))
+                write_csv(original_root / FILE_FOR_DAY[day], original_rows)
+                write_csv(relabeled_root / FILE_FOR_DAY[day], relabeled_rows)
+
+            events: list[str] = []
+            test_scoring_started = False
+            test_evaluation_count = 0
+            fit_records: list[CicFlowRecord] = []
+            validation_candidate_labels: list[list[bool]] = []
+            loaded_records_by_run: list[list[CicFlowRecord]] = []
+
+            def load_spy(
+                path: Path,
+                *,
+                label_conflict_scope_by_day: dict[date, str],
+            ):
+                records, report = load_cic_csvs(
+                    path,
+                    label_conflict_scope_by_day=label_conflict_scope_by_day,
+                )
+                loaded_records_by_run.append(records)
+                return records, report
+
+            def train_spy(records: list[CicFlowRecord]):
+                fit_records.extend(records)
+                return train_experimental_model(records)
+
+            def candidates_spy(labels: list[bool], scores: list[float]):
+                validation_candidate_labels.append(list(labels))
+                return threshold_candidates(labels, scores)
+
+            def supervised_spy(records: list[CicFlowRecord]) -> list[CicFlowRecord]:
+                result = _supervised_records(records)
+                if {record.timestamp.day for record in records} == {6, 7}:
+                    events.append("test_labels")
+                return result
+
+            def score_spy(estimator: object, records: list[CicFlowRecord]):
+                nonlocal test_scoring_started
+                if {record.timestamp.day for record in records} == {6, 7}:
+                    test_scoring_started = True
+                    events.append("test_score")
+                return score_records(estimator, records)
+
+            def select_spy(candidates: list[dict[str, object]], max_fpr: float) -> float:
+                threshold = select_threshold(candidates, max_fpr)
+                events.append("threshold_selected")
+                return threshold
+
+            def evaluate_spy(
+                labels: list[bool],
+                scores: list[float],
+                threshold: float,
+            ) -> dict[str, object]:
+                nonlocal test_evaluation_count
+                if test_scoring_started:
+                    test_evaluation_count += 1
+                    events.append("test_metrics")
+                return evaluate_at_threshold(labels, scores, threshold)
+
+            with patch(
+                "ai_soc_ml.experiments.cic_ids2017.runner.load_cic_csvs",
+                side_effect=load_spy,
+            ), patch(
+                "ai_soc_ml.experiments.cic_ids2017.runner._supervised_records",
+                side_effect=supervised_spy,
+            ), patch(
+                "ai_soc_ml.experiments.cic_ids2017.runner.score_records",
+                side_effect=score_spy,
+            ), patch(
+                "ai_soc_ml.experiments.cic_ids2017.runner.select_threshold",
+                side_effect=select_spy,
+            ), patch(
+                "ai_soc_ml.experiments.cic_ids2017.runner.train_experimental_model",
+                side_effect=train_spy,
+            ), patch(
+                "ai_soc_ml.experiments.cic_ids2017.runner.threshold_candidates",
+                side_effect=candidates_spy,
+            ), patch(
+                "ai_soc_ml.experiments.cic_ids2017.runner.evaluate_at_threshold",
+                side_effect=evaluate_spy,
+            ):
+                original_report = run_experiment(
+                    original_root,
+                    self.output_path("test-label-independence-original"),
+                )
+
+            relabeled_report = run_experiment(
+                relabeled_root,
+                self.output_path("test-label-independence-relabeled"),
+            )
+
+        self.assertEqual(
+            original_report["feature_collision_analysis"],
+            relabeled_report["feature_collision_analysis"],
+        )
+        self.assertEqual(
+            original_report["duplicate_groups"],
+            relabeled_report["duplicate_groups"],
+        )
+        self.assertEqual(
+            original_report["raw_duplicate_groups"],
+            relabeled_report["raw_duplicate_groups"],
+        )
+        self.assertEqual(
+            original_report["label_conflict_group_count"],
+            relabeled_report["label_conflict_group_count"],
+        )
+        self.assertEqual(
+            original_report["collision_sensitivity_analysis"],
+            relabeled_report["collision_sensitivity_analysis"],
+        )
+        self.assertEqual(
+            original_report["experiment_metadata"]["threshold"],
+            relabeled_report["experiment_metadata"]["threshold"],
+        )
+        self.assertEqual(
+            original_report["experiment_metadata"]["threshold_status"],
+            "frozen_on_validation_before_test",
+        )
+        self.assertEqual(
+            original_report["validation_supervised_data"]["rows_with_label_conflict"],
+            2,
+        )
+        self.assertEqual(len(validation_candidate_labels), 1)
+        self.assertEqual(len(validation_candidate_labels[0]), 24)
+        train_collision_records = [
+            record
+            for record in fit_records
+            if record.features["source_port"] == 59000
+        ]
+        test_collision_records = [
+            record
+            for record in loaded_records_by_run[0]
+            if record.features["source_port"] == 59000
+            and record.timestamp.day == 6
+        ]
+        self.assertEqual(len(train_collision_records), 1)
+        self.assertEqual(len(test_collision_records), 1)
+        self.assertEqual(
+            feature_matrix(train_collision_records).tolist(),
+            feature_matrix(test_collision_records).tolist(),
+        )
+        self.assertEqual(train_collision_records[0].label, "BENIGN")
+        self.assertIs(train_collision_records[0].is_attack, False)
+        self.assertFalse(train_collision_records[0].label_conflict)
+        self.assertEqual(test_collision_records[0].label, "DOS HULK")
+        self.assertIs(test_collision_records[0].is_attack, True)
+        self.assertFalse(test_collision_records[0].label_conflict)
+        validation_collision_records = [
+            record
+            for record in loaded_records_by_run[0]
+            if record.features["source_port"] == 59100
+        ]
+        self.assertEqual(len(validation_collision_records), 2)
+        self.assertTrue(all(record.label_conflict for record in validation_collision_records))
+        self.assertNotEqual(
+            original_report["test_supervised_data"]["label_counts"],
+            relabeled_report["test_supervised_data"]["label_counts"],
+        )
+        for day in (6, 7):
+            quality = original_report["per_file_quality"][FILE_FOR_DAY[day]]
+            self.assertEqual(
+                quality["label_diagnostics_status"],
+                "withheld_until_final_test_evaluation",
+            )
+            self.assertNotIn("missing_label_rows", quality)
+            self.assertNotIn("unknown_label_rows", quality)
+        self.assertLess(events.index("threshold_selected"), events.index("test_labels"))
+        self.assertLess(events.index("test_labels"), events.index("test_score"))
+        self.assertLess(events.index("test_score"), events.index("test_metrics"))
+        self.assertEqual(test_evaluation_count, 1)
 
     def test_preflight_failures_write_reports_without_training(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

@@ -19,6 +19,7 @@ import sklearn
 from .dataset import (
     DEFAULT_MAX_EXCLUSION_RATE,
     DatasetValidationError,
+    EXPECTED_CIC_FILES,
     EXPECTED_DAYS,
     CicFlowRecord,
     load_cic_csvs,
@@ -51,6 +52,13 @@ _RECORDED_DISTRIBUTIONS = (
     "httpx2",
 )
 EXPERIMENTS_DIRECTORY = Path(__file__).resolve().parents[4] / "experiments"
+LABEL_CONFLICT_SCOPE_BY_DAY = {
+    EXPECTED_DAYS[0]: "train",
+    EXPECTED_DAYS[1]: "validation",
+    EXPECTED_DAYS[2]: "validation",
+    EXPECTED_DAYS[3]: "test",
+    EXPECTED_DAYS[4]: "test",
+}
 
 
 def _dependency_versions() -> dict[str, str | None]:
@@ -97,6 +105,74 @@ def _partition_report(partitions: dict[str, list[CicFlowRecord]]) -> dict[str, A
         }
         for name, records in partitions.items()
     }
+
+
+def _restrict_label_diagnostics_to_development_days(data_report: dict[str, Any]) -> None:
+    """Keep test-label-derived ingestion diagnostics out of pre-test reports."""
+    development_end = EXPECTED_DAYS[2]
+
+    def is_development_occurrence(occurrence: dict[str, Any]) -> bool:
+        expected_day = EXPECTED_CIC_FILES.get(occurrence["file"])
+        return expected_day is not None and expected_day <= development_end
+
+    development_duplicate_groups = []
+    for group in data_report["duplicate_groups"]:
+        occurrences = [
+            occurrence
+            for occurrence in group["occurrences"]
+            if is_development_occurrence(occurrence)
+        ]
+        if len(occurrences) < 2:
+            continue
+        labels = sorted(
+            {
+                occurrence["label"]
+                for occurrence in occurrences
+                if occurrence["label"] is not None
+            }
+        )
+        development_duplicate_groups.append(
+            {
+                **group,
+                "occurrences": occurrences,
+                "labels": labels,
+                "label_conflict": len(labels) > 1,
+            }
+        )
+
+    development_raw_duplicate_groups = []
+    for group in data_report["raw_duplicate_groups"]:
+        occurrences = [
+            occurrence
+            for occurrence in group["occurrences"]
+            if is_development_occurrence(occurrence)
+        ]
+        if len(occurrences) >= 2:
+            development_raw_duplicate_groups.append(
+                {**group, "occurrences": occurrences}
+            )
+
+    data_report["duplicate_groups"] = development_duplicate_groups
+    data_report["duplicate_group_count"] = len(development_duplicate_groups)
+    data_report["duplicate_rows_count"] = sum(
+        len(group["occurrences"]) - 1 for group in development_duplicate_groups
+    )
+    data_report["raw_duplicate_groups"] = development_raw_duplicate_groups
+    data_report["raw_duplicate_group_count"] = len(development_raw_duplicate_groups)
+    data_report["raw_duplicate_rows_count"] = sum(
+        len(group["occurrences"]) - 1 for group in development_raw_duplicate_groups
+    )
+    data_report["label_conflict_group_count"] = sum(
+        group["label_conflict"] for group in development_duplicate_groups
+    )
+    for file_name, quality in data_report["per_file_quality"].items():
+        if EXPECTED_CIC_FILES[file_name] > development_end:
+            quality.pop("missing_label_rows", None)
+            quality.pop("unknown_label_rows", None)
+            quality["label_diagnostics_status"] = "withheld_until_final_test_evaluation"
+    data_report["label_diagnostics_scope"] = (
+        "Train and validation only before test evaluation; test label diagnostics are withheld."
+    )
 
 
 def _supervised_records(records: list[CicFlowRecord]) -> list[CicFlowRecord]:
@@ -274,34 +350,55 @@ def _sensitivity_partition_report(
     }
 
 
+def _contradictory_feature_fingerprints(
+    records: list[CicFlowRecord],
+) -> set[str]:
+    fingerprints = feature_fingerprints(records)
+    labels_by_fingerprint: dict[str, set[str]] = {}
+    for record, fingerprint in zip(records, fingerprints, strict=True):
+        labels = labels_by_fingerprint.setdefault(fingerprint, set())
+        labels.update(record.label_conflict_labels)
+        if record.label is not None:
+            labels.add(record.label)
+    return {
+        fingerprint
+        for fingerprint, labels in labels_by_fingerprint.items()
+        if len(labels) > 1
+    }
+
+
 def _collision_sensitivity_report(
-    partitions: dict[str, list[CicFlowRecord]],
+    train_records: list[CicFlowRecord],
+    validation_records: list[CicFlowRecord],
     collision_report: dict[str, Any],
     *,
-    validation_records: list[CicFlowRecord],
     validation_scores: Any,
-    test_records: list[CicFlowRecord] | None,
-    test_scores: Any | None,
     threshold: float,
     validation_metrics: dict[str, Any],
-    test_metrics: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    contradictory_fingerprints = {
-        group["vector_sha256"]
-        for group in collision_report["groups"]
-        if group["contradictory_labels"]
+    contradictory_fingerprints_by_partition = {
+        "train": _contradictory_feature_fingerprints(train_records),
+        "validation": _contradictory_feature_fingerprints(validation_records),
     }
+    validation_scored_records = _supervised_records(validation_records)
     return {
-        "purpose": "Descriptive sensitivity analysis; it does not replace the temporal primary evaluation or select a model or threshold.",
+        "purpose": "Secondary validation-only descriptive sensitivity analysis; it does not replace the primary evaluation or select a model or threshold.",
         "group_definition": "Exact SHA-256 of the 17 float64 values produced by shared preprocessing; a group is contradictory when it contains more than one distinct non-missing normalized label.",
-        "identification_scope_note": "Contradictory groups are identified using labels from train, validation, and test, including the test; this analysis is descriptive and must not guide model or threshold selection.",
-        "exclusion_rule": "All occurrences of contradictory feature-vector groups are excluded only from secondary supervised metrics, in every partition. Source records, labels, partitions, and unsupervised fit data are unchanged.",
+        "identification_scope_note": "Contradictory groups are identified independently within train and validation; labels never cross partition boundaries, and test records and labels are excluded.",
+        "exclusion_rule": "All occurrences of identified contradictory feature-vector groups are excluded only from secondary train and validation summaries and validation metrics. Source records, labels, partitions, and unsupervised fit data are unchanged.",
         "threshold_policy": "Reuse the threshold selected exclusively on the primary validation population; no recalibration is performed.",
-        "contradictory_group_count_global": len(contradictory_fingerprints),
+        "contradictory_group_count_by_partition": {
+            name: len(fingerprints)
+            for name, fingerprints in contradictory_fingerprints_by_partition.items()
+        },
+        "cross_partition_collision_diagnostic_count": sum(
+            group["contradictory_labels"] and len(group["partitions"]) > 1
+            for group in collision_report["groups"]
+        ),
         "partitions": {
             "train": _sensitivity_partition_report(
-                partitions["train"],
-                contradictory_fingerprints,
+                train_records,
+                contradictory_fingerprints_by_partition["train"],
                 threshold=None,
                 scores=None,
                 scored_records=None,
@@ -309,25 +406,12 @@ def _collision_sensitivity_report(
                 not_evaluated_reason="Non calculées pour le train ; aucun score d'entraînement n'est produit.",
             ),
             "validation": _sensitivity_partition_report(
-                partitions["validation"],
-                contradictory_fingerprints,
+                validation_records,
+                contradictory_fingerprints_by_partition["validation"],
                 threshold=threshold,
                 scores=validation_scores,
-                scored_records=validation_records,
+                scored_records=validation_scored_records,
                 metrics_before_filter=validation_metrics,
-            ),
-            "test": _sensitivity_partition_report(
-                partitions["test"],
-                contradictory_fingerprints,
-                threshold=threshold,
-                scores=test_scores,
-                scored_records=test_records,
-                metrics_before_filter=test_metrics,
-                not_evaluated_reason=(
-                    "Non calculées : aucune ligne de test supervisée n'était évaluable."
-                    if test_scores is None
-                    else None
-                ),
             ),
         },
     }
@@ -358,7 +442,10 @@ def run_experiment(
     destination.mkdir(parents=True)
 
     try:
-        records, data_report = load_cic_csvs(input_path)
+        records, data_report = load_cic_csvs(
+            input_path,
+            label_conflict_scope_by_day=LABEL_CONFLICT_SCOPE_BY_DAY,
+        )
     except DatasetValidationError as error:
         data_report = {
             "dataset": "CIC-IDS2017",
@@ -371,6 +458,7 @@ def run_experiment(
         _write_json(destination / "preflight.json", data_report)
         _write_json(destination / "report.json", data_report)
         return data_report
+    _restrict_label_diagnostics_to_development_days(data_report)
     data_report["runtime"] = {
         "python": sys.version,
         "platform": platform.platform(),
@@ -405,7 +493,11 @@ def run_experiment(
 
     partitions = partition_by_day(records)
     data_report["partitions"] = _partition_report(partitions)
-    data_report["feature_collision_analysis"] = feature_collision_report(partitions)
+    diagnostic_partitions = {
+        "train": partitions["train"],
+        "validation": partitions["validation"],
+    }
+    data_report["feature_collision_analysis"] = feature_collision_report(diagnostic_partitions)
     data_report["preflight_status"] = "passed"
     data_report["status"] = "preflight_passed_training_not_started"
     _write_json(destination / "preflight.json", data_report)
@@ -471,8 +563,6 @@ def run_experiment(
         data_report["baseline_validation"] = no_alert_baseline(validation_labels)
         _write_json(destination / "report.json", data_report)
         return data_report
-    metadata["threshold"] = threshold
-    metadata["threshold_status"] = "selected_on_validation_only"
     validation_metrics = evaluate_at_threshold(validation_labels, validation_scores, threshold)
     validation_fpr = validation_metrics["false_positive_rate"]
     benign_count = validation_metrics["support_benign"]
@@ -495,26 +585,27 @@ def run_experiment(
         _write_json(destination / "report.json", data_report)
         return data_report
 
+    frozen_threshold = threshold
+    metadata["threshold"] = frozen_threshold
+    metadata["threshold_status"] = "frozen_on_validation_before_test"
+    data_report["collision_sensitivity_analysis"] = _collision_sensitivity_report(
+        partitions["train"],
+        partitions["validation"],
+        data_report["feature_collision_analysis"],
+        validation_scores=validation_scores,
+        threshold=frozen_threshold,
+        validation_metrics=validation_metrics,
+    )
+
     test_records = _supervised_records(partitions["test"])
-    data_report["test_supervised_data"] = _supervised_summary(partitions["test"])
     if not test_records:
         data_report["status"] = "completed_test_without_unambiguous_labels"
         data_report["test_warning"] = "Aucune ligne de test ne possède un label supervisé non contradictoire."
+        data_report["test_supervised_data"] = _supervised_summary(partitions["test"])
         data_report["validation_metrics"] = validation_metrics
         data_report["baseline_validation"] = no_alert_baseline(validation_labels)
         data_report["test_metrics"] = None
         data_report["baseline_test"] = no_alert_baseline([])
-        data_report["collision_sensitivity_analysis"] = _collision_sensitivity_report(
-            partitions,
-            data_report["feature_collision_analysis"],
-            validation_records=validation_records,
-            validation_scores=validation_scores,
-            test_records=None,
-            test_scores=None,
-            threshold=threshold,
-            validation_metrics=validation_metrics,
-            test_metrics=None,
-        )
         joblib.dump(artifact, destination / "cic_ids2017_isolation_forest.joblib", compress=3)
         data_report["experiment_metadata"] = metadata
         _write_json(destination / "report.json", data_report)
@@ -522,7 +613,8 @@ def run_experiment(
 
     test_labels = [bool(row.is_attack) for row in test_records]
     test_scores = score_records(estimator, test_records)
-    test_metrics = evaluate_at_threshold(test_labels, test_scores, threshold)
+    test_metrics = evaluate_at_threshold(test_labels, test_scores, frozen_threshold)
+    data_report["test_supervised_data"] = _supervised_summary(partitions["test"])
     test_has_both_classes = set(test_labels) == {False, True}
     data_report["status"] = (
         "completed_temporal_holdout_evaluation"
@@ -535,17 +627,6 @@ def run_experiment(
     data_report["baseline_validation"] = no_alert_baseline(validation_labels)
     data_report["test_metrics"] = test_metrics
     data_report["baseline_test"] = no_alert_baseline(test_labels)
-    data_report["collision_sensitivity_analysis"] = _collision_sensitivity_report(
-        partitions,
-        data_report["feature_collision_analysis"],
-        validation_records=validation_records,
-        validation_scores=validation_scores,
-        test_records=test_records,
-        test_scores=test_scores,
-        threshold=threshold,
-        validation_metrics=validation_metrics,
-        test_metrics=test_metrics,
-    )
     joblib.dump(artifact, destination / "cic_ids2017_isolation_forest.joblib", compress=3)
     data_report["experiment_metadata"] = metadata
     _write_json(destination / "report.json", data_report)

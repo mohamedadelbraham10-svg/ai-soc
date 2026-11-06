@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import csv
 import codecs
 from dataclasses import dataclass, replace
@@ -338,6 +339,11 @@ def _row_features(row: dict[str, str | None], missing_counts: dict[str, int]) ->
     return values
 
 
+def _feature_fingerprint(features: dict[str, object]) -> str:
+    payload = json.dumps(features, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
 def _read_headers(raw_headers: list[str] | None) -> tuple[tuple[str, ...], dict[str, int]]:
     if raw_headers is None:
         raise DatasetValidationError("CSV vide ou sans en-tête.")
@@ -373,14 +379,19 @@ def _read_headers(raw_headers: list[str] | None) -> tuple[tuple[str, ...], dict[
     return normalized_headers, duplicate_headers
 
 
-def load_cic_csvs(input_path: str | Path) -> tuple[list[CicFlowRecord], dict[str, Any]]:
-    """Read explicitly supplied local CSVs; feature eligibility never depends on Label."""
+def load_cic_csvs(
+    input_path: str | Path,
+    *,
+    label_conflict_scope_by_day: Mapping[date, str] | None = None,
+) -> tuple[list[CicFlowRecord], dict[str, Any]]:
+    """Read local CSVs; determine feature-vector label conflicts within explicit scopes."""
     files = _local_csv_files(input_path)
     records: list[CicFlowRecord] = []
     fingerprint_to_index: dict[str, int] = {}
     first_invalid_occurrence: dict[str, dict[str, object]] = {}
     raw_first_occurrences: dict[str, tuple[str, int, str | None]] = {}
     duplicate_groups: dict[str, dict[str, Any]] = {}
+    feature_conflict_groups: dict[tuple[str, str], dict[str, Any]] = {}
     raw_duplicate_groups: dict[str, dict[str, Any]] = {}
     per_file: dict[str, dict[str, Any]] = {}
     missing_counts: dict[str, int] = {}
@@ -489,7 +500,6 @@ def load_cic_csvs(input_path: str | Path) -> tuple[list[CicFlowRecord], dict[str
                             "fingerprint_sha256": row_fingerprint,
                             "occurrences": [first],
                             "labels_seen": {first["label"]} if first["label"] is not None else set(),
-                            "record_indices": [representative_index] if representative_index >= 0 else [],
                         }
                         duplicate_groups[row_fingerprint] = duplicate_group
                     duplicate_group["occurrences"].append(occurrence)
@@ -548,15 +558,29 @@ def load_cic_csvs(input_path: str | Path) -> tuple[list[CicFlowRecord], dict[str
                         first_invalid_occurrence[row_fingerprint] = occurrence
                     continue
 
+                feature_fingerprint = _feature_fingerprint(features)
+                conflict_scope = (
+                    label_conflict_scope_by_day.get(expected_file_day, expected_file_day.isoformat())
+                    if label_conflict_scope_by_day is not None
+                    else expected_file_day.isoformat()
+                )
+                if not conflict_scope:
+                    raise ValueError("Le périmètre de conflit des labels doit être non vide.")
+                conflict_group = feature_conflict_groups.setdefault(
+                    (feature_fingerprint, conflict_scope),
+                    {"labels_seen": set(), "record_indices": []},
+                )
+                if label is not None:
+                    conflict_group["labels_seen"].add(label)
+                conflict_group["record_indices"].append(len(records))
+
                 normalized_label = label
                 is_attack = (
                     False if normalized_label == BENIGN_LABEL
                     else True if normalized_label in RECOGNIZED_ATTACK_LABELS
                     else None
                 )
-                if duplicate_group is not None:
-                    duplicate_group["record_indices"].append(len(records))
-                else:
+                if duplicate_group is None:
                     fingerprint_to_index[row_fingerprint] = len(records)
                 records.append(
                     CicFlowRecord(
@@ -577,17 +601,7 @@ def load_cic_csvs(input_path: str | Path) -> tuple[list[CicFlowRecord], dict[str
     duplicate_group_reports = []
     for group in duplicate_groups.values():
         labels = sorted(group.pop("labels_seen"))
-        record_indices = group.pop("record_indices")
         conflict = len(labels) > 1
-        if conflict:
-            for index in record_indices:
-                records[index] = replace(
-                    records[index],
-                    label=None,
-                    is_attack=None,
-                    label_conflict=True,
-                    label_conflict_labels=tuple(labels),
-                )
         if len(group["occurrences"]) < 2:
             continue
         duplicate_group_reports.append(
@@ -598,6 +612,17 @@ def load_cic_csvs(input_path: str | Path) -> tuple[list[CicFlowRecord], dict[str
                 "policy": "all valid occurrences retained for partition analysis; fit uses one deterministic representative; conflicting labels are not evaluable",
             }
         )
+    for group in feature_conflict_groups.values():
+        labels = sorted(group["labels_seen"])
+        if len(labels) > 1:
+            for index in group["record_indices"]:
+                records[index] = replace(
+                    records[index],
+                    label=None,
+                    is_attack=None,
+                    label_conflict=True,
+                    label_conflict_labels=tuple(labels),
+                )
     raw_duplicate_group_reports = [
         group for group in raw_duplicate_groups.values() if len(group["occurrences"]) > 1
     ]
