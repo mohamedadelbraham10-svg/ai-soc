@@ -17,12 +17,17 @@ import { createImportsRouter } from './modules/imports/imports.routes.js';
 import { ImportsRepository } from './modules/imports/imports.repository.js';
 import { createAnalysisRouter } from './modules/analysis/analysis.routes.js';
 import type { AnalysisPredictionClient } from './modules/analysis/ml-api.client.js';
+import { AnalysisReservationsRepository } from './modules/analysis/analysis-reservations.repository.js';
+import type { AnalysisReservationsStore } from './modules/analysis/analysis-reservations.types.js';
 import { PredictionsRepository } from './modules/predictions/predictions.repository.js';
 import { createPredictionsRouter } from './modules/predictions/predictions.routes.js';
 import type { PredictionsStore } from './modules/predictions/predictions.types.js';
 import { DashboardRepository } from './modules/dashboard/dashboard.repository.js';
 import { createDashboardRouter } from './modules/dashboard/dashboard.routes.js';
 import type { DashboardSummaryStore } from './modules/dashboard/dashboard.types.js';
+import { AlertsRepository } from './modules/alerts/alerts.repository.js';
+import { createAlertsRouter } from './modules/alerts/alerts.routes.js';
+import type { AlertsStore } from './modules/alerts/alerts.types.js';
 import { errorHandler, notFoundHandler } from './shared/http.js';
 
 export type AppDependencies = {
@@ -30,7 +35,9 @@ export type AppDependencies = {
   imports?: ImportsRepository;
   events?: EventsStore;
   predictions?: PredictionsStore;
+  analysisReservations?: AnalysisReservationsStore;
   dashboard?: DashboardSummaryStore;
+  alerts?: AlertsStore;
   mongoClient?: MongoClient;
   users: UserStore;
   sessionStore?: Store;
@@ -45,7 +52,9 @@ export function createApp({
   imports,
   events,
   predictions,
+  analysisReservations,
   dashboard,
+  alerts,
   mongoClient,
   users,
   sessionStore,
@@ -64,16 +73,26 @@ export function createApp({
   const api = express.Router();
   const eventStore = events ?? new EventsRepository(db);
   const predictionStore = predictions ?? new PredictionsRepository(db);
+  const analysisReservationStore = analysisReservations ?? new AnalysisReservationsRepository(db);
   const dashboardStore = dashboard ?? new DashboardRepository(db);
+  const alertStore = alerts ?? new AlertsRepository(db);
   api.use('/health', createHealthRouter(db));
   api.use(requireSameOrigin(config.frontendOrigin));
   api.use('/auth', createAuthRouter({ users, isProduction: config.isProduction, loginLimit }));
   api.use('/admin', createAdminRouter(users));
   api.use('/imports', createImportsRouter(imports ?? new ImportsRepository(db), users));
   api.use('/events', createEventsRouter(eventStore, users));
-  api.use('/analysis', createAnalysisRouter(users, eventStore, predictionStore, analysisClient));
+  api.use('/analysis', createAnalysisRouter(
+    users,
+    eventStore,
+    predictionStore,
+    analysisReservationStore,
+    analysisClient,
+    alertStore,
+  ));
   api.use('/predictions', createPredictionsRouter(predictionStore, users));
   api.use('/dashboard', createDashboardRouter(dashboardStore, users));
+  api.use('/alerts', createAlertsRouter(alertStore, users, eventStore, predictionStore));
 
   if (config.nodeEnv !== 'production') {
     api.get('/test/protected', requireAuthentication(users), (_req, res) => {

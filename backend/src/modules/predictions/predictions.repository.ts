@@ -21,6 +21,10 @@ export class PredictionsRepository implements PredictionsStore {
       this.predictions.createIndex({ eventId: 1, createdAt: -1 }),
       this.predictions.createIndex({ createdAt: -1 }),
       this.predictions.createIndex({ importId: 1, createdAt: -1 }),
+      this.predictions.createIndex(
+        { idempotencyEventId: 1 },
+        { unique: true, partialFilterExpression: { idempotencyEventId: { $exists: true } } },
+      ),
     ]);
   }
 
@@ -28,6 +32,48 @@ export class PredictionsRepository implements PredictionsStore {
     const document: PredictionDocument = { _id: new ObjectId(), ...input };
     await this.predictions.insertOne(document);
     return toPredictionDto(document);
+  }
+
+  async findLatestByEventId(eventId: ObjectId): Promise<PredictionDto | null> {
+    const document = await this.predictions.findOne(
+      { eventId },
+      { sort: { createdAt: -1, _id: -1 } },
+    );
+    return document ? toPredictionDto(document) : null;
+  }
+
+  async createIdempotently(
+    input: Omit<PredictionDocument, '_id' | 'idempotencyEventId'>,
+  ): Promise<{ prediction: PredictionDto; created: boolean }> {
+    const existing = await this.findLatestByEventId(input.eventId);
+    if (existing) return { prediction: existing, created: false };
+
+    const document: PredictionDocument = {
+      _id: new ObjectId(),
+      ...input,
+      idempotencyEventId: input.eventId,
+    };
+    try {
+      await this.predictions.updateOne(
+        { idempotencyEventId: input.eventId },
+        { $setOnInsert: document },
+        { upsert: true },
+      );
+    } catch (error) {
+      if (!isDuplicateKeyError(error)) throw error;
+    }
+
+    const stored = await this.predictions.findOne({ idempotencyEventId: input.eventId });
+    if (stored) {
+      return {
+        prediction: toPredictionDto(stored),
+        created: stored._id.equals(document._id),
+      };
+    }
+
+    const legacy = await this.findLatestByEventId(input.eventId);
+    if (legacy) return { prediction: legacy, created: false };
+    throw new Error('Prédiction non disponible après une création idempotente.');
   }
 
   async list(options: PredictionListOptions): Promise<PredictionPage> {
@@ -60,6 +106,10 @@ export class PredictionsRepository implements PredictionsStore {
     const document = await this.predictions.findOne({ _id: id });
     return document ? toPredictionDto(document) : null;
   }
+}
+
+function isDuplicateKeyError(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === 11000;
 }
 
 function toMongoFilter(filters: PredictionFilters): Filter<PredictionDocument> {

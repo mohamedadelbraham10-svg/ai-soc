@@ -120,7 +120,7 @@ describe('page Prédictions', () => {
     render(<App />);
 
     expect(await screen.findByRole('heading', { name: 'Détail de la prédiction' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: prediction.result.anomaly ? 'Signal d’anomalie' : 'Normal' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: prediction.result.anomaly ? 'Signal d’anomalie' : 'Normal' })).toBeInTheDocument();
     expect(screen.getByText(explanation)).toBeInTheDocument();
     expect(screen.getByText(String(prediction.result.score))).toBeInTheDocument();
     expect(screen.getByText(String(prediction.result.threshold))).toBeInTheDocument();

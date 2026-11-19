@@ -10,6 +10,12 @@ import { createApp } from '../src/app.js';
 import { hashPassword } from '../src/modules/auth/passwords.js';
 import { ML_PREDICT_URL, MlApiClient } from '../src/modules/analysis/ml-api.client.js';
 import type { PredictionDto, PredictionsStore } from '../src/modules/predictions/predictions.types.js';
+import type { AlertsStore } from '../src/modules/alerts/alerts.types.js';
+import type {
+  AnalysisReservationStatus,
+  AnalysisReservationsStore,
+  PublishedAnalysisResult,
+} from '../src/modules/analysis/analysis-reservations.types.js';
 
 const frontendOrigin = 'http://localhost:5173';
 const password = 'analysis-route-test-password';
@@ -52,9 +58,14 @@ function makeUser(role: UserRole, hash: string): UserDocument {
 }
 
 function makeHarness(options: {
-  upstreamResponse?: () => Response;
+  upstreamResponse?: (callNumber: number) => Response;
   event?: EventDto | null;
+  additionalEvents?: EventDto[];
   failInsert?: boolean;
+  failAlertCreation?: number;
+  predictionGate?: Promise<void>;
+  predictionGateByCall?: (callNumber: number) => Promise<void>;
+  failFirstMaterialization?: boolean;
 } = {}) {
   const usersByRole = new Map<UserRole, UserDocument>(
     (['admin', 'analyst', 'viewer'] as const).map((role) => [role, makeUser(role, passwordHash)]),
@@ -70,9 +81,105 @@ function makeHarness(options: {
   };
   const events: EventsStore = {
     list: async () => ({ events: [], nextCursor: null }),
-    findById: async (id) => id.equals(eventId) ? (options.event === undefined ? networkEvent : options.event) : null,
+    findById: async (id) => {
+      const candidates = [
+        ...(options.event === undefined ? [networkEvent] : options.event ? [options.event] : []),
+        ...(options.additionalEvents ?? []),
+      ];
+      return candidates.find((candidate) => candidate.id === id.toHexString()) ?? null;
+    },
   };
   const created: Array<Parameters<PredictionsStore['create']>[0]> = [];
+  const predictionsByEvent = new Map<string, PredictionDto>();
+  const reservationsByEvent = new Map<string, {
+    status: AnalysisReservationStatus;
+    leaseToken: string;
+    generation: number;
+    publishedResult: PublishedAnalysisResult | null;
+    expired: boolean;
+  }>();
+  let nextLeaseToken = 0;
+  const analysisReservations: AnalysisReservationsStore = {
+    ensureIndexes: async () => undefined,
+    acquire: async (id) => {
+      const key = id.toHexString();
+      const current = reservationsByEvent.get(key);
+      if ((current?.status === 'running' && !current.expired) || current?.status === 'completed') {
+        return {
+          acquired: false,
+          status: current.status,
+          generation: current.generation,
+          publishedResult: current.publishedResult,
+        };
+      }
+      const leaseToken = `lease-${++nextLeaseToken}`;
+      const generation = (current?.generation ?? 0) + 1;
+      const publishedResult = current?.publishedResult ?? null;
+      reservationsByEvent.set(key, {
+        status: 'running',
+        leaseToken,
+        generation,
+        publishedResult,
+        expired: false,
+      });
+      return { acquired: true, leaseToken, generation, publishedResult };
+    },
+    find: async (id) => {
+      const current = reservationsByEvent.get(id.toHexString());
+      return current ? {
+        status: current.status,
+        generation: current.generation,
+        publishedResult: current.publishedResult,
+      } : null;
+    },
+    publish: async (id, leaseToken, generation, result) => {
+      const current = reservationsByEvent.get(id.toHexString());
+      if (current?.leaseToken !== leaseToken
+        || current.generation !== generation
+        || current.status !== 'running'
+        || current.expired
+        || current.publishedResult) return null;
+      current.publishedResult = result;
+      return result;
+    },
+    renew: async (id, leaseToken, generation) => {
+      const current = reservationsByEvent.get(id.toHexString());
+      return current?.leaseToken === leaseToken
+        && current.generation === generation
+        && current.status === 'running'
+        && !current.expired;
+    },
+    complete: async (id, leaseToken, generation) => {
+      const current = reservationsByEvent.get(id.toHexString());
+      if (current?.leaseToken !== leaseToken
+        || current.generation !== generation
+        || current.status !== 'running'
+        || current.expired) return false;
+      current.status = 'completed';
+      return true;
+    },
+    reconcileMaterialized: async (id, generation, result) => {
+      const current = reservationsByEvent.get(id.toHexString());
+      if (!current
+        || current.generation !== generation
+        || !current.publishedResult
+        || current.publishedResult !== result) return false;
+      current.status = 'completed';
+      return true;
+    },
+    fail: async (id, leaseToken, generation) => {
+      const current = reservationsByEvent.get(id.toHexString());
+      if (current?.leaseToken !== leaseToken
+        || current.generation !== generation
+        || current.status !== 'running'
+        || current.expired) {
+        return false;
+      }
+      current.status = 'failed';
+      return true;
+    },
+  };
+  let firstMaterializationFailed = false;
   const predictions: PredictionsStore = {
     ensureIndexes: async () => undefined,
     create: async (input) => {
@@ -90,13 +197,80 @@ function makeHarness(options: {
         triggeredBy: input.triggeredBy.toHexString(),
       } satisfies PredictionDto;
     },
+    findLatestByEventId: async (id) => predictionsByEvent.get(id.toHexString()) ?? null,
+    createIdempotently: async (input) => {
+      if (options.failInsert) throw new Error('MongoDB unavailable');
+      if (options.failFirstMaterialization && !firstMaterializationFailed) {
+        firstMaterializationFailed = true;
+        throw new Error('Simulated process interruption after result publication');
+      }
+      const key = input.eventId.toHexString();
+      const previous = predictionsByEvent.get(key);
+      if (previous) return { prediction: previous, created: false };
+      created.push(input);
+      const prediction: PredictionDto = {
+        id: new ObjectId().toHexString(),
+        eventId: key,
+        importId: input.importId.toHexString(),
+        model: input.model,
+        modelVersion: input.modelVersion,
+        preprocessingVersion: input.preprocessingVersion,
+        result: input.result,
+        createdAt: input.createdAt.toISOString(),
+        triggeredBy: input.triggeredBy.toHexString(),
+      };
+      predictionsByEvent.set(key, prediction);
+      return { prediction, created: true };
+    },
     list: async () => ({ items: [], nextCursor: null }),
     findById: async () => null,
+  };
+  const alertCreations: unknown[] = [];
+  const alertsByPrediction = new Map<string, NonNullable<Awaited<ReturnType<AlertsStore['createFromPrediction']>>>>();
+  const alerts: AlertsStore = {
+    ensureIndexes: async () => undefined,
+    createFromPrediction: async (input) => {
+      alertCreations.push(input);
+      if (options.failAlertCreation && alertCreations.length <= options.failAlertCreation) {
+        throw new Error('MongoDB unavailable');
+      }
+      if (!input.anomaly) return null;
+      const existing = alertsByPrediction.get(input.id.toHexString());
+      if (existing) return existing;
+      const alert = {
+        id: new ObjectId().toHexString(),
+        predictionId: input.id.toHexString(),
+        eventId: input.eventId.toHexString(),
+        title: 'Signal d’anomalie réseau',
+        description: 'Signal atypique.',
+        score: input.score,
+        threshold: input.threshold,
+        priority: 'high',
+        status: 'open',
+        assignedTo: null,
+        createdAt: input.createdAt.toISOString(),
+        updatedAt: input.createdAt.toISOString(),
+        resolvedAt: null,
+      } as const;
+      alertsByPrediction.set(input.id.toHexString(), alert);
+      return alert;
+    },
+    list: async () => ({ items: [], page: 1, limit: 20, total: 0, totalPages: 0 }),
+    findById: async () => null,
+    getStats: async () => ({ total: 0, byStatus: { open: 0, investigating: 0, resolved: 0 }, byPriority: { low: 0, medium: 0, high: 0, critical: 0 } }),
+    getHistory: async () => null,
+    updateStatus: async () => null,
+    assign: async () => null,
+    isAssignableAnalyst: async () => false,
+    listAssignees: async () => [],
   };
   const requests: Array<{ url: string; init?: RequestInit }> = [];
   const fetchImpl: typeof fetch = async (input, init) => {
     requests.push({ url: String(input), init });
-    return options.upstreamResponse?.() ?? new Response(JSON.stringify(mlResponse), {
+    const callNumber = requests.length;
+    await options.predictionGateByCall?.(callNumber);
+    await options.predictionGate;
+    return options.upstreamResponse?.(callNumber) ?? new Response(JSON.stringify(mlResponse), {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
     });
@@ -116,13 +290,26 @@ function makeHarness(options: {
     imports: {} as ImportsRepository,
     events,
     predictions,
+    analysisReservations,
+    alerts,
     users,
     sessionStore: new expressSession.MemoryStore(),
     config,
     analysisClient: new MlApiClient(fetchImpl),
   });
 
-  return { app, requests, created, usersByRole };
+  return {
+    app,
+    requests,
+    created,
+    usersByRole,
+    alertCreations,
+    predictionsByEvent,
+    expireReservation: (id: ObjectId) => {
+      const current = reservationsByEvent.get(id.toHexString());
+      if (current) current.expired = true;
+    },
+  };
 }
 
 async function loginAs(app: ReturnType<typeof makeHarness>['app'], role: UserRole) {
@@ -141,7 +328,7 @@ beforeAll(async () => {
 
 describe('POST /api/v1/analysis', () => {
   it.each(['admin', 'analyst'] as const)('persiste une analyse du flux par %s', async (role) => {
-    const { app, requests, created, usersByRole } = makeHarness();
+    const { app, requests, created, usersByRole, alertCreations } = makeHarness();
     const agent = await loginAs(app, role);
 
     const response = await agent.post('/api/v1/analysis').set(csrfHeaders).send(validRequest).expect(201);
@@ -160,6 +347,8 @@ describe('POST /api/v1/analysis', () => {
     expect(created).toHaveLength(1);
     expect(created[0]?.eventId).toEqual(eventId);
     expect(created[0]?.triggeredBy).toEqual(usersByRole.get(role)?._id);
+    expect(response.body.alert).toBeNull();
+    expect(alertCreations).toHaveLength(0);
 
     expect(requests).toHaveLength(1);
     expect(requests[0]?.url).toBe(ML_PREDICT_URL);
@@ -179,7 +368,242 @@ describe('POST /api/v1/analysis', () => {
         protocol: 'tcp',
       },
     });
+
     expect(JSON.stringify(sent)).not.toContain('192.0.2.10');
+  });
+
+  it('crée une alerte uniquement après avoir persisté une prédiction anormale', async () => {
+    const anomalousResponse = {
+      ...mlResponse,
+      prediction: { anomaly: true, score: 0.8, threshold: 0.5 },
+    };
+    const { app, created, alertCreations } = makeHarness({
+      upstreamResponse: () => new Response(JSON.stringify(anomalousResponse), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    });
+    const analyst = await loginAs(app, 'analyst');
+
+    const response = await analyst.post('/api/v1/analysis').set(csrfHeaders).send(validRequest).expect(201);
+
+    expect(created).toHaveLength(1);
+    expect(alertCreations).toHaveLength(1);
+    expect(alertCreations[0]).toMatchObject({
+      id: new ObjectId(response.body.prediction.id),
+      eventId,
+      anomaly: true,
+      triggeredByName: 'analyst',
+      score: 0.8,
+      threshold: 0.5,
+    });
+    expect(response.body.alert).toMatchObject({
+      predictionId: response.body.prediction.id,
+      priority: 'high',
+      status: 'open',
+    });
+  });
+
+  it('réutilise la même prédiction et la même alerte pour deux appels successifs au même événement', async () => {
+    const anomalousResponse = {
+      ...mlResponse,
+      prediction: { anomaly: true, score: 0.8, threshold: 0.5 },
+    };
+    const { app, requests, created, alertCreations } = makeHarness({
+      upstreamResponse: () => new Response(JSON.stringify(anomalousResponse), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    });
+    const analyst = await loginAs(app, 'analyst');
+
+    const first = await analyst.post('/api/v1/analysis').set(csrfHeaders).send(validRequest).expect(201);
+    const second = await analyst.post('/api/v1/analysis').set(csrfHeaders).send(validRequest).expect(200);
+
+    expect(second.body.prediction.id).toBe(first.body.prediction.id);
+    expect(second.body.alert.id).toBe(first.body.alert.id);
+    expect(requests).toHaveLength(1);
+    expect(created).toHaveLength(1);
+    expect(alertCreations).toHaveLength(2);
+  });
+
+  it('ne crée qu’une prédiction lors de deux analyses concurrentes du même événement', async () => {
+    const anomalousResponse = {
+      ...mlResponse,
+      prediction: { anomaly: true, score: 0.8, threshold: 0.5 },
+    };
+    let releasePrediction!: () => void;
+    const predictionGate = new Promise<void>((resolve) => { releasePrediction = resolve; });
+    const { app, requests, created, alertCreations } = makeHarness({
+      upstreamResponse: () => new Response(JSON.stringify(anomalousResponse), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+      predictionGate,
+    });
+    const analyst = await loginAs(app, 'analyst');
+    const secondAnalyst = await loginAs(app, 'analyst');
+    const firstPromise = analyst.post('/api/v1/analysis').set(csrfHeaders).send(validRequest).then((response) => response);
+    const secondPromise = secondAnalyst.post('/api/v1/analysis').set(csrfHeaders).send(validRequest).then((response) => response);
+    for (let attempt = 0; attempt < 200 && requests.length < 1; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    releasePrediction();
+    const [first, second] = await Promise.all([firstPromise, secondPromise]);
+
+    expect([200, 201, 409]).toContain(first.status);
+    expect([200, 201, 409]).toContain(second.status);
+    if (first.status !== 409 && second.status !== 409) {
+      expect(first.body.prediction.id).toBe(second.body.prediction.id);
+    }
+    expect(requests).toHaveLength(1);
+    expect(created).toHaveLength(1);
+    expect(alertCreations.length).toBeLessThanOrEqual(2);
+  });
+
+  it('permet deux inférences concurrentes pour des événements distincts', async () => {
+    const secondEventId = new ObjectId('66f2a4b8c123456789012398');
+    let releasePrediction!: () => void;
+    const predictionGate = new Promise<void>((resolve) => { releasePrediction = resolve; });
+    const { app, requests, created } = makeHarness({
+      additionalEvents: [{ ...networkEvent, id: secondEventId.toHexString() }],
+      predictionGate,
+    });
+    const analyst = await loginAs(app, 'analyst');
+    const secondAnalyst = await loginAs(app, 'analyst');
+    const firstPromise = analyst.post('/api/v1/analysis').set(csrfHeaders).send(validRequest);
+    const secondPromise = secondAnalyst.post('/api/v1/analysis').set(csrfHeaders)
+      .send({ eventId: secondEventId.toHexString() });
+    for (let attempt = 0; attempt < 200 && requests.length < 2; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    releasePrediction();
+    const [first, second] = await Promise.all([firstPromise, secondPromise]);
+    expect(requests).toHaveLength(2);
+    expect(first.status).toBe(201);
+    expect(second.status).toBe(201);
+    expect(created).toHaveLength(2);
+  });
+
+  it('reprend une inférence après un échec du service ML', async () => {
+    let failed = false;
+    const { app, requests, created } = makeHarness({
+      upstreamResponse: () => {
+        if (!failed) {
+          failed = true;
+          return new Response(null, { status: 503 });
+        }
+        return new Response(JSON.stringify(mlResponse), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      },
+    });
+    const analyst = await loginAs(app, 'analyst');
+
+    await analyst.post('/api/v1/analysis').set(csrfHeaders).send(validRequest).expect(503);
+    const retry = await analyst.post('/api/v1/analysis').set(csrfHeaders).send(validRequest).expect(201);
+
+    expect(retry.body.prediction).toBeDefined();
+    expect(requests).toHaveLength(2);
+    expect(created).toHaveLength(1);
+  });
+
+  it('refuse le résultat d’un ancien worker après la reprise du bail et conserve celui du nouveau', async () => {
+    let releaseOldWorker!: () => void;
+    const oldWorkerGate = new Promise<void>((resolve) => { releaseOldWorker = resolve; });
+    const oldResult = {
+      ...mlResponse,
+      prediction: { anomaly: false, score: 0.2, threshold: 0.5 },
+    };
+    const newResult = {
+      ...mlResponse,
+      prediction: { anomaly: true, score: 0.9, threshold: 0.5 },
+    };
+    const { app, requests, created, predictionsByEvent, expireReservation, alertCreations } = makeHarness({
+      predictionGateByCall: async (callNumber) => {
+        if (callNumber === 1) await oldWorkerGate;
+      },
+      upstreamResponse: (callNumber) => (callNumber === 1
+        ? new Response(JSON.stringify(oldResult), { status: 200, headers: { 'Content-Type': 'application/json' } })
+        : new Response(JSON.stringify(newResult), { status: 200, headers: { 'Content-Type': 'application/json' } })),
+    });
+    const oldWorkerAgent = await loginAs(app, 'analyst');
+    const newWorkerAgent = await loginAs(app, 'admin');
+    const oldWorkerPromise = oldWorkerAgent.post('/api/v1/analysis')
+      .set(csrfHeaders).send(validRequest).then((response) => response);
+    for (let attempt = 0; attempt < 200 && requests.length < 1; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expireReservation(eventId);
+
+    const newWorker = await newWorkerAgent.post('/api/v1/analysis')
+      .set(csrfHeaders).send(validRequest).expect(201);
+    releaseOldWorker();
+    const oldWorker = await oldWorkerPromise;
+
+    expect(oldWorker.status).toBe(409);
+    expect(requests).toHaveLength(2);
+    expect(created).toHaveLength(1);
+    expect(newWorker.body.prediction.result).toEqual(newResult.prediction);
+    expect(predictionsByEvent.get(eventId.toHexString())?.result).toEqual(newResult.prediction);
+    expect(alertCreations).toHaveLength(1);
+  });
+
+  it('matérialise une publication conservée après un échec sans refaire l’inférence', async () => {
+    const { app, requests, created, predictionsByEvent } = makeHarness({ failFirstMaterialization: true });
+    const analyst = await loginAs(app, 'analyst');
+
+    await analyst.post('/api/v1/analysis').set(csrfHeaders).send(validRequest).expect(500);
+    expect(predictionsByEvent.has(eventId.toHexString())).toBe(false);
+    const retry = await analyst.post('/api/v1/analysis').set(csrfHeaders).send(validRequest).expect(201);
+
+    expect(requests).toHaveLength(1);
+    expect(created).toHaveLength(1);
+    expect(retry.body.prediction.result).toEqual(mlResponse.prediction);
+    expect(predictionsByEvent.get(eventId.toHexString())?.result).toEqual(mlResponse.prediction);
+  });
+
+  it('retente la création de l’alerte sur le même événement après un échec', async () => {
+    const anomalousResponse = {
+      ...mlResponse,
+      prediction: { anomaly: true, score: 0.8, threshold: 0.5 },
+    };
+    const { app, requests, created, alertCreations } = makeHarness({
+      upstreamResponse: () => new Response(JSON.stringify(anomalousResponse), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+      failAlertCreation: 1,
+    });
+    const analyst = await loginAs(app, 'analyst');
+
+    await analyst.post('/api/v1/analysis').set(csrfHeaders).send(validRequest).expect(500);
+    expect(created).toHaveLength(1);
+    const retry = await analyst.post('/api/v1/analysis').set(csrfHeaders).send(validRequest).expect(200);
+
+    expect(retry.body.prediction.id).toBeDefined();
+    expect(retry.body.alert).toMatchObject({ predictionId: retry.body.prediction.id, status: 'open' });
+    expect(requests).toHaveLength(1);
+    expect(created).toHaveLength(1);
+    expect(alertCreations).toHaveLength(2);
+  });
+
+  it('traite séparément deux événements distincts aux caractéristiques identiques', async () => {
+    const secondEventId = new ObjectId('66f2a4b8c123456789012399');
+    const secondEvent: EventDto = { ...networkEvent, id: secondEventId.toHexString() };
+    const { app, requests, created } = makeHarness({
+      additionalEvents: [secondEvent],
+    });
+    const analyst = await loginAs(app, 'analyst');
+
+    const first = await analyst.post('/api/v1/analysis').set(csrfHeaders).send(validRequest).expect(201);
+    const second = await analyst.post('/api/v1/analysis').set(csrfHeaders)
+      .send({ eventId: secondEventId.toHexString() }).expect(201);
+
+    expect(first.body.prediction.id).not.toBe(second.body.prediction.id);
+    expect(requests).toHaveLength(2);
+    expect(created).toHaveLength(2);
   });
 
   it('exige une session et interdit au viewer de lancer une analyse', async () => {

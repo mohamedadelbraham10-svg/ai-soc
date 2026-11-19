@@ -6,6 +6,7 @@ import EventsPage from './features/events/EventsPage';
 import PredictionsPage from './features/predictions/PredictionsPage';
 import PredictionDetailPage from './features/predictions/PredictionDetailPage';
 import DashboardSummary from './features/dashboard/DashboardSummary';
+import AlertsPage from './features/alerts/AlertsPage';
 
 export type SessionUser = {
   id: string;
@@ -186,10 +187,10 @@ function HomePage() {
   return (
     <main className="min-h-screen bg-slate-950 text-slate-100">
       <header className="border-b border-slate-800 bg-slate-900/80">
-        <div className="mx-auto flex max-w-5xl items-center justify-between px-6 py-4">
+        <div className="mx-auto flex max-w-7xl items-center justify-between px-6 py-4">
           <div>
             <p className="text-xs font-semibold uppercase tracking-[0.2em] text-cyan-400">AI-SOC</p>
-            <h1 className="mt-1 text-xl font-semibold">Socle applicatif</h1>
+            <h1 className="mt-1 text-xl font-semibold">Supervision des flux réseau</h1>
           </div>
           <button className="rounded-lg border border-slate-700 px-3 py-2 text-sm hover:border-slate-500" onClick={handleLogout}>
             Se déconnecter
@@ -197,13 +198,14 @@ function HomePage() {
         </div>
       </header>
 
-      <section className="mx-auto max-w-5xl px-6 py-10">
+      <section className="mx-auto max-w-7xl px-6 py-10">
         <p className="text-slate-300">Bonjour {user.displayName}.</p>
         <p className="mt-1 text-sm text-slate-400">Rôle : <span className="font-medium text-cyan-300">{user.role}</span></p>
         <nav aria-label="Navigation principale" className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-3">
           <Link className="text-sm text-cyan-300 underline underline-offset-4" to="/imports">Consulter les imports</Link>
           <Link className="text-sm text-cyan-300 underline underline-offset-4" to="/events">Consulter les événements</Link>
           <Link className="text-sm text-cyan-300 underline underline-offset-4" to="/predictions">Consulter les prédictions</Link>
+          <Link className="text-sm text-cyan-300 underline underline-offset-4" to="/alerts">Gérer les alertes</Link>
           {user.role === 'admin' && <Link className="text-sm text-cyan-300 underline underline-offset-4" to="/admin">Ouvrir l’espace administrateur</Link>}
         </nav>
         <DashboardSummary />
@@ -256,6 +258,8 @@ function AppRoutes() {
         <Route path="/events" element={<EventsPage />} />
         <Route path="/predictions/:predictionId" element={<PredictionDetailPage />} />
         <Route path="/predictions" element={<PredictionsPage />} />
+        <Route path="/alerts/:alertId" element={<AlertsPage />} />
+        <Route path="/alerts" element={<AlertsPage />} />
         <Route element={<RequireAdmin />}>
           <Route path="/admin" element={<AdminPage />} />
         </Route>

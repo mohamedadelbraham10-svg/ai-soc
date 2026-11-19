@@ -7,10 +7,16 @@ import { UserRepository, type UserDocument, type UserRole } from '../src/db/user
 import { requireSameOrigin } from '../src/middleware/security.js';
 import { createAnalysisRouter } from '../src/modules/analysis/analysis.routes.js';
 import type { AnalysisPredictionClient } from '../src/modules/analysis/ml-api.client.js';
+import { AnalysisReservationsRepository } from '../src/modules/analysis/analysis-reservations.repository.js';
 import { EventsRepository } from '../src/modules/events/events.repository.js';
 import type { NormalizedNetworkEvent } from '../src/modules/imports/imports.types.js';
 import { PredictionsRepository } from '../src/modules/predictions/predictions.repository.js';
+import { AlertsRepository } from '../src/modules/alerts/alerts.repository.js';
 import { createPredictionsRouter } from '../src/modules/predictions/predictions.routes.js';
+import {
+  createTemporaryMongoDatabase,
+  type TemporaryMongoDatabase,
+} from './helpers/mongodb-test-database.js';
 
 const mongoUri = process.env.AI_SOC_MONGODB_TEST_URI;
 const testSuite = mongoUri ? describe : describe.skip;
@@ -49,15 +55,18 @@ function makeFlowEvent(): NormalizedNetworkEvent {
 testSuite('intégration MongoDB réelle des prédictions', () => {
   let client: MongoClient;
   let db: Db;
+  let temporaryDatabase: TemporaryMongoDatabase | undefined;
   let app: express.Express;
   let usersByRole: Map<UserRole, UserDocument>;
   let predictions: PredictionsRepository;
-  const databaseName = `ai_soc_predictions_validation_${process.pid}_${Date.now()}`;
-
+  let analysisReservations: AnalysisReservationsRepository;
+  let alerts: AlertsRepository;
+  let predictionCalls = 0;
   beforeAll(async () => {
     client = new MongoClient(mongoUri!);
     await client.connect();
-    db = client.db(databaseName);
+    temporaryDatabase = await createTemporaryMongoDatabase(client, 'predictions');
+    db = temporaryDatabase.db;
     const users = (['admin', 'analyst', 'viewer'] as const).map(makeUser);
     usersByRole = new Map(users.map((user) => [user.role, user]));
     await db.collection<UserDocument>('users').insertMany(users);
@@ -65,16 +74,19 @@ testSuite('intégration MongoDB réelle des prédictions', () => {
 
     predictions = new PredictionsRepository(db);
     await predictions.ensureIndexes();
+    analysisReservations = new AnalysisReservationsRepository(db);
+    await analysisReservations.ensureIndexes();
+    alerts = new AlertsRepository(db);
+    await alerts.ensureIndexes();
     const events = new EventsRepository(db);
     const userRepository = new UserRepository(db);
-    let call = 0;
     const analysisClient: AnalysisPredictionClient = {
       predict: async () => {
-        call += 1;
+        predictionCalls += 1;
         return {
           contract: 'ai-soc-flow-v1',
           model: 'isolation-forest-v1',
-          prediction: { anomaly: call === 2, score: call / 10, threshold: 0.15 },
+          prediction: { anomaly: true, score: 0.7, threshold: 0.15 },
         };
       },
     };
@@ -95,14 +107,24 @@ testSuite('intégration MongoDB réelle des prédictions', () => {
       next();
     });
     app.use(requireSameOrigin(frontendOrigin));
-    app.use('/api/v1/analysis', createAnalysisRouter(userRepository, events, predictions, analysisClient));
+    app.use('/api/v1/analysis', createAnalysisRouter(
+      userRepository,
+      events,
+      predictions,
+      analysisReservations,
+      analysisClient,
+      alerts,
+    ));
     app.use('/api/v1/predictions', createPredictionsRouter(predictions, userRepository));
   }, 60_000);
 
   afterAll(async () => {
     if (client) {
-      await db?.dropDatabase();
-      await client.close();
+      try {
+        await temporaryDatabase?.cleanup();
+      } finally {
+        await client.close();
+      }
     }
   });
 
@@ -117,32 +139,28 @@ testSuite('intégration MongoDB réelle des prédictions', () => {
       .send({ eventId: sourceEventId.toHexString() });
 
     const first = await analyze('admin').expect(201);
-    const second = await analyze('analyst').expect(201);
-    const third = await analyze('analyst').expect(201);
+    const second = await analyze('analyst').expect(200);
+    const third = await analyze('analyst').expect(200);
     expect(first.body.prediction.triggeredBy).toBe(usersByRole.get('admin')?._id.toHexString());
-    expect(second.body.prediction.result.anomaly).toBe(true);
+    expect(second.body.prediction.id).toBe(first.body.prediction.id);
+    expect(third.body.prediction.id).toBe(first.body.prediction.id);
+    expect(second.body.alert.id).toBe(first.body.alert.id);
+    expect(await db.collection('predictions').countDocuments({ eventId: sourceEventId })).toBe(1);
+    expect(await db.collection('alerts').countDocuments({ predictionId: new ObjectId(first.body.prediction.id) })).toBe(1);
 
     const pageOne = await request(app)
       .get('/api/v1/predictions')
       .query({ limit: 2, eventId: sourceEventId.toHexString() })
       .set('X-Test-Role', 'viewer')
       .expect(200);
-    expect(pageOne.body.items).toHaveLength(2);
-    expect(pageOne.body.nextCursor).toEqual(expect.any(String));
-    const pageTwo = await request(app)
-      .get('/api/v1/predictions')
-      .query({ limit: 2, before: pageOne.body.nextCursor })
-      .set('X-Test-Role', 'viewer')
-      .expect(200);
-    expect(pageTwo.body.items).toHaveLength(1);
-    expect(pageTwo.body.nextCursor).toBeNull();
-
+    expect(pageOne.body.items).toHaveLength(1);
+    expect(pageOne.body.nextCursor).toBeNull();
     const anomalyPage = await request(app)
       .get('/api/v1/predictions')
       .query({ anomaly: 'true' })
       .set('X-Test-Role', 'viewer')
       .expect(200);
-    expect(anomalyPage.body.items.map((item: { id: string }) => item.id)).toContain(second.body.prediction.id);
+    expect(anomalyPage.body.items.map((item: { id: string }) => item.id)).toContain(first.body.prediction.id);
 
     const detail = await request(app)
       .get(`/api/v1/predictions/${first.body.prediction.id}`)
@@ -160,5 +178,10 @@ testSuite('intégration MongoDB réelle des prédictions', () => {
       { createdAt: -1 },
       { importId: 1, createdAt: -1 },
     ]));
+    expect(indexes.some((index) => (
+      JSON.stringify(index.key) === JSON.stringify({ idempotencyEventId: 1 })
+      && index.unique === true
+    ))).toBe(true);
+    expect(predictionCalls).toBe(1);
   }, 30_000);
 });

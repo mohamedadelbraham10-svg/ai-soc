@@ -10,6 +10,8 @@ import { EventsRepository } from '../src/modules/events/events.repository.js';
 import { ImportsRepository } from '../src/modules/imports/imports.repository.js';
 import type { NormalizedNetworkEvent } from '../src/modules/imports/imports.types.js';
 import { PredictionsRepository } from '../src/modules/predictions/predictions.repository.js';
+import { AlertsRepository } from '../src/modules/alerts/alerts.repository.js';
+import { AnalysisReservationsRepository } from '../src/modules/analysis/analysis-reservations.repository.js';
 
 const mongoUri = process.env.AI_SOC_MONGODB_TEST_URI;
 const runE2E = process.env.AI_SOC_E2E === '1' && Boolean(mongoUri);
@@ -68,6 +70,10 @@ testSuite('E2E réel React/API/FastAPI/MongoDB', () => {
     };
     const predictions = new PredictionsRepository(db);
     await predictions.ensureIndexes();
+    const analysisReservations = new AnalysisReservationsRepository(db);
+    await analysisReservations.ensureIndexes();
+    const alerts = new AlertsRepository(db);
+    await alerts.ensureIndexes();
     app = createApp({
       db,
       mongoClient: client,
@@ -75,6 +81,8 @@ testSuite('E2E réel React/API/FastAPI/MongoDB', () => {
       imports: new ImportsRepository(db),
       events: new EventsRepository(db),
       predictions,
+      analysisReservations,
+      alerts,
       sessionStore: new expressSession.MemoryStore(),
       config,
     });
@@ -93,6 +101,9 @@ testSuite('E2E réel React/API/FastAPI/MongoDB', () => {
 
     const created = await agent.post('/api/v1/analysis').set(csrfHeaders)
       .send({ eventId: originalEvent._id.toHexString() }).expect(201);
+    const retried = await agent.post('/api/v1/analysis').set(csrfHeaders)
+      .send({ eventId: originalEvent._id.toHexString() }).expect(200);
+    expect(retried.body.prediction.id).toBe(created.body.prediction.id);
     const prediction = created.body.prediction as {
       id: string;
       eventId: string;

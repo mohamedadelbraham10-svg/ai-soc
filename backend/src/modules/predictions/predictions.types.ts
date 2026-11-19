@@ -8,6 +8,7 @@ export type PredictionResult = {
 
 export type PredictionDocument = {
   _id: ObjectId;
+  idempotencyEventId?: ObjectId;
   eventId: ObjectId;
   importId: ObjectId;
   model: 'isolation-forest-v1';
@@ -57,6 +58,11 @@ export type PredictionPage = {
 export interface PredictionsStore {
   ensureIndexes(): Promise<void>;
   create(input: Omit<PredictionDocument, '_id'>): Promise<PredictionDto>;
+  findLatestByEventId(eventId: ObjectId): Promise<PredictionDto | null>;
+  createIdempotently(input: Omit<PredictionDocument, '_id' | 'idempotencyEventId'>): Promise<{
+    prediction: PredictionDto;
+    created: boolean;
+  }>;
   list(options: PredictionListOptions): Promise<PredictionPage>;
   findById(id: ObjectId): Promise<PredictionDto | null>;
 }

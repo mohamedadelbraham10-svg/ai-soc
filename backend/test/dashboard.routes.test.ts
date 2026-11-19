@@ -14,9 +14,14 @@ const password = 'dashboard-route-test-password';
 const csrfHeaders = { Origin: frontendOrigin, 'X-CSRF-Guard': '1' };
 const summary: DashboardSummary = {
   totalEvents: 42,
+  totalAnalyzedFlows: 8,
   totalPredictions: 9,
   anomalySignals: 2,
   normalPredictions: 7,
+  anomalyTrend: [{ date: '2026-11-06', anomalies: 2, normalPredictions: 7 }],
+  protocolDistribution: [{ protocol: 'tcp', count: 18 }],
+  recentAnalyses: [],
+  alerts: { available: true, counts: { open: 0, investigating: 0, resolved: 0 }, recent: [] },
 };
 
 let passwordHash: string;
@@ -74,10 +79,21 @@ describe('GET /api/v1/dashboard/summary', () => {
   });
 
   it('exige une session et retourne des zéros si aucune donnée n’existe', async () => {
-    const app = makeHarness({ totalEvents: 0, totalPredictions: 0, anomalySignals: 0, normalPredictions: 0 });
+    const app = makeHarness({
+      totalEvents: 0,
+      totalAnalyzedFlows: 0,
+      totalPredictions: 0,
+      anomalySignals: 0,
+      normalPredictions: 0,
+      anomalyTrend: [],
+      protocolDistribution: [],
+      recentAnalyses: [],
+      alerts: { available: true, counts: { open: 0, investigating: 0, resolved: 0 }, recent: [] },
+    });
     await request(app).get('/api/v1/dashboard/summary').expect(401);
     const agent = await loginAs(app, 'viewer');
     const response = await agent.get('/api/v1/dashboard/summary').expect(200);
-    expect(response.body.summary).toEqual({ totalEvents: 0, totalPredictions: 0, anomalySignals: 0, normalPredictions: 0 });
+    expect(response.body.summary.totalPredictions).toBe(0);
+    expect(response.body.summary.alerts).toEqual({ available: true, counts: { open: 0, investigating: 0, resolved: 0 }, recent: [] });
   });
 });

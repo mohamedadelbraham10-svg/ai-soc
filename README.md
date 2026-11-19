@@ -62,10 +62,16 @@ La saisie du mot de passe est masquée. Cette commande refuse de créer un deuxi
 - `GET /api/v1/predictions?limit=20&before=...` (utilisateur connecté; filtres `eventId`, `importId`, `anomaly`, `from`, `to`)
 - `GET /api/v1/predictions/:predictionId` (utilisateur connecté)
 - `GET /api/v1/dashboard/summary` (utilisateur connecté; compteurs globaux)
+- `GET /api/v1/alerts?status=open&priority=high&page=1&limit=20` (utilisateur connecté; filtres et pagination)
+- `GET /api/v1/alerts/stats`, `GET /api/v1/alerts/assignees` (utilisateur connecté)
+- `GET /api/v1/alerts/:alertId`, `GET /api/v1/alerts/:alertId/history` (utilisateur connecté)
+- `PATCH /api/v1/alerts/:alertId/status`, `PATCH /api/v1/alerts/:alertId/assignment` (admin ou analyst)
 - `GET /api/v1/imports?limit=20&before=...` (utilisateur connecté)
 - `GET /api/v1/imports/:importId` (utilisateur connecté)
 
 Le formulaire POST contient un seul champ fichier nommé `file` en `multipart/form-data`. L’API vérifie aussi l’origine frontend et l’en-tête `X-CSRF-Guard: 1`. `format` et `profile` sont validés côté serveur ; le nom de fichier et son type MIME ne remplacent jamais la validation du contenu.
+
+Les alertes sont générées après la sauvegarde d’une prédiction anormale. Leur priorité est une règle de triage fondée sur l’écart score-seuil et ne représente pas une gravité d’attaque. Les critères et leurs limites sont détaillés dans [docs/alerts.md](docs/alerts.md).
 
 Les profils et leurs champs sont documentés dans [docs/sprint-2.md](docs/sprint-2.md). Les limites initiales sont de 25 Mio par fichier, 100 000 enregistrements, 64 Kio par ligne JSON Lines, 65 536 caractères par enregistrement CSV et 20 colonnes. Les fichiers ZIP sont refusés.
 

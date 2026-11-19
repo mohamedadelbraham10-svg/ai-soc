@@ -1,0 +1,31 @@
+import { z } from 'zod';
+import { alertPriorities, alertStatuses } from './alerts.types.js';
+
+const objectIdSchema = z.string().regex(/^[a-f\d]{24}$/i);
+const dateSchema = z.iso.datetime({ offset: true }).transform((value) => new Date(value));
+
+export const alertsListQuerySchema = z.object({
+  status: z.enum(alertStatuses).optional(),
+  priority: z.enum(alertPriorities).optional(),
+  assignedTo: objectIdSchema.optional(),
+  from: dateSchema.optional(),
+  to: dateSchema.optional(),
+  search: z.string().trim().min(1).max(100).optional(),
+  page: z.coerce.number().int().min(1).max(100_000).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+}).strict().refine(
+  (query) => query.from === undefined || query.to === undefined || query.from <= query.to,
+  { message: 'La date de début doit précéder la date de fin.' },
+);
+
+export const alertIdParamSchema = z.object({ alertId: objectIdSchema }).strict();
+
+export const updateAlertStatusSchema = z.object({
+  status: z.enum(alertStatuses),
+  comment: z.string().trim().max(1000).optional(),
+}).strict();
+
+export const assignAlertSchema = z.object({
+  analystId: objectIdSchema.nullable(),
+  comment: z.string().trim().max(1000).optional(),
+}).strict();

@@ -5,6 +5,8 @@ import { readConfig } from './config/env.js';
 import { UserRepository } from './db/users.js';
 import { ImportsRepository } from './modules/imports/imports.repository.js';
 import { PredictionsRepository } from './modules/predictions/predictions.repository.js';
+import { AlertsRepository } from './modules/alerts/alerts.repository.js';
+import { AnalysisReservationsRepository } from './modules/analysis/analysis-reservations.repository.js';
 
 async function start(): Promise<void> {
   const config = readConfig();
@@ -18,8 +20,21 @@ async function start(): Promise<void> {
   await imports.recoverInterruptedImports();
   const predictions = new PredictionsRepository(db);
   await predictions.ensureIndexes();
+  const analysisReservations = new AnalysisReservationsRepository(db);
+  await analysisReservations.ensureIndexes();
+  const alerts = new AlertsRepository(db);
+  await alerts.ensureIndexes();
 
-  const app = createApp({ db, mongoClient, users: new UserRepository(db), imports, predictions, config });
+  const app = createApp({
+    db,
+    mongoClient,
+    users: new UserRepository(db),
+    imports,
+    predictions,
+    analysisReservations,
+    alerts,
+    config,
+  });
   const server = app.listen(config.port, '127.0.0.1', () => {
     console.info(`AI-SOC API démarrée sur http://127.0.0.1:${config.port}`);
   });

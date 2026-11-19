@@ -61,6 +61,8 @@ function makeHarness() {
   const predictions: PredictionsStore = {
     ensureIndexes: async () => undefined,
     create: async () => prediction,
+    findLatestByEventId: async () => prediction,
+    createIdempotently: async () => ({ prediction, created: false }),
     list: async (options) => {
       listCalls.push(options);
       return { items: [prediction], nextCursor: '2026-10-01T12:00:00.000Z~66f2a4b8c123456789012345' };
