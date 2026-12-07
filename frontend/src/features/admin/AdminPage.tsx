@@ -15,6 +15,10 @@ function formatDate(value?: string): string {
     : 'Jamais';
 }
 
+function loadErrorMessage(error: unknown): string {
+  return error instanceof ApiError ? error.message : 'Impossible de charger les utilisateurs.';
+}
+
 export default function AdminPage() {
   const [users, setUsers] = useState<ManagedUser[]>([]);
   const [loading, setLoading] = useState(true);
@@ -23,20 +27,28 @@ export default function AdminPage() {
   const [success, setSuccess] = useState('');
   const [showForm, setShowForm] = useState(false);
 
+  /** Rechargement explicite (après une création), déclenché par une action de l'utilisateur. */
   async function loadUsers() {
     setLoading(true);
     setError('');
     try {
       setUsers(await fetchManagedUsers());
     } catch (requestError) {
-      setError(requestError instanceof ApiError ? requestError.message : 'Impossible de charger les utilisateurs.');
+      setError(loadErrorMessage(requestError));
     } finally {
       setLoading(false);
     }
   }
 
+  // Chargement initial : l'état « chargement » vaut déjà true, rien n'est remis à zéro de façon
+  // synchrone dans l'effet, et la réponse est ignorée si la page a été quittée entre-temps.
   useEffect(() => {
-    void loadUsers();
+    let active = true;
+    fetchManagedUsers()
+      .then((items) => { if (active) setUsers(items); })
+      .catch((requestError: unknown) => { if (active) setError(loadErrorMessage(requestError)); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
   }, []);
 
   async function submitUser(event: FormEvent<HTMLFormElement>) {

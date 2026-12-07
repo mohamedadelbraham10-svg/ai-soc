@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ApiError } from '../../lib/api';
 import { deletePrediction, fetchPredictions, type PredictionFilters, type PredictionRecord } from './predictionsApi';
-import { useAuth } from '../../App';
+import { useAuth } from '../../lib/auth';
 
 function formatDate(value: string): string {
   return new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(value));
@@ -20,6 +20,8 @@ function localDateToIso(value: string): string | undefined {
   return value ? new Date(value).toISOString() : undefined;
 }
 
+type PredictionListState = { key: string; items: PredictionRecord[]; nextCursor: string | null; error: string };
+
 export default function PredictionsPage() {
   const { user } = useAuth();
   const canDelete = user?.role === 'admin';
@@ -27,11 +29,18 @@ export default function PredictionsPage() {
   const [filters, setFilters] = useState<PredictionFilters>(() => ({
     ...(searchParams.get('eventId') ? { eventId: searchParams.get('eventId')! } : {}),
   }));
-  const [predictions, setPredictions] = useState<PredictionRecord[]>([]);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [error, setError] = useState('');
+  // La liste est rangée avec la clé des filtres qui l'ont produite (même modèle que la page Alertes) :
+  // le chargement se déduit d'une clé différente, et une réponse tardive ne peut plus écraser
+  // la liste d'autres filtres.
+  const listKey = JSON.stringify(filters);
+  const [list, setList] = useState<PredictionListState | null>(null);
+  const [loadingMoreKey, setLoadingMoreKey] = useState<string | null>(null);
+  const currentList = list?.key === listKey ? list : null;
+  const loading = currentList === null;
+  const loadingMore = loadingMoreKey === listKey;
+  const predictions = currentList?.items ?? [];
+  const nextCursor = currentList?.nextCursor ?? null;
+  const error = currentList?.error ?? '';
   const [filterError, setFilterError] = useState('');
   const [formRevision, setFormRevision] = useState(0);
   const [successMessage, setSuccessMessage] = useState('');
@@ -39,37 +48,32 @@ export default function PredictionsPage() {
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
-    setError('');
-    setPredictions([]);
-    setNextCursor(null);
     fetchPredictions(filters)
       .then((page) => {
-        if (!active) return;
-        setPredictions(page.items);
-        setNextCursor(page.nextCursor);
+        if (active) setList({ key: listKey, items: page.items, nextCursor: page.nextCursor, error: '' });
       })
       .catch((requestError: unknown) => {
-        if (active) setError(displayError(requestError));
-      })
-      .finally(() => {
-        if (active) setLoading(false);
+        if (active) setList({ key: listKey, items: [], nextCursor: null, error: displayError(requestError) });
       });
     return () => { active = false; };
-  }, [filters]);
+  }, [filters, listKey]);
+
+  function updateList(key: string, update: (current: PredictionListState) => PredictionListState) {
+    setList((current) => (current?.key === key ? update(current) : current));
+  }
 
   async function loadMore() {
-    if (!nextCursor || loadingMore) return;
-    setError('');
-    setLoadingMore(true);
+    if (!currentList || !nextCursor || loadingMore) return;
+    const key = listKey;
+    updateList(key, (current) => ({ ...current, error: '' }));
+    setLoadingMoreKey(key);
     try {
       const page = await fetchPredictions(filters, nextCursor);
-      setPredictions((current) => [...current, ...page.items]);
-      setNextCursor(page.nextCursor);
+      updateList(key, (current) => ({ ...current, items: [...current.items, ...page.items], nextCursor: page.nextCursor }));
     } catch (requestError) {
-      setError(displayError(requestError));
+      updateList(key, (current) => ({ ...current, error: displayError(requestError) }));
     } finally {
-      setLoadingMore(false);
+      setLoadingMoreKey((current) => (current === key ? null : current));
     }
   }
 
@@ -100,18 +104,20 @@ export default function PredictionsPage() {
 
   async function removePrediction(item: PredictionRecord) {
     if (!window.confirm(`Supprimer la prédiction ${item.id} ?`)) return;
+    // Le rafraîchissement n'est appliqué qu'à la liste des filtres actifs au moment de la suppression.
+    const key = listKey;
     setDeletingId(item.id);
-    setError('');
+    updateList(key, (current) => ({ ...current, error: '' }));
     setSuccessMessage('');
     try {
       await deletePrediction(item.id);
-      setPredictions((current) => current.filter((prediction) => prediction.id !== item.id));
+      updateList(key, (current) => ({ ...current, items: current.items.filter((prediction) => prediction.id !== item.id) }));
       setSuccessMessage('Prédiction supprimée de l’historique.');
       const page = await fetchPredictions(filters);
-      setPredictions(page.items);
-      setNextCursor(page.nextCursor);
+      updateList(key, (current) => ({ ...current, items: page.items, nextCursor: page.nextCursor }));
     } catch (requestError) {
-      setError(requestError instanceof ApiError ? requestError.message : 'Impossible de supprimer la prédiction.');
+      const message = requestError instanceof ApiError ? requestError.message : 'Impossible de supprimer la prédiction.';
+      updateList(key, (current) => ({ ...current, error: message }));
     } finally {
       setDeletingId(null);
     }

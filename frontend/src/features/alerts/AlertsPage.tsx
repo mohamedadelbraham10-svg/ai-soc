@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ApiError } from '../../lib/api';
-import { useAuth } from '../../App';
+import { useAuth } from '../../lib/auth';
 import {
   addAlertComment,
   assignAlert,

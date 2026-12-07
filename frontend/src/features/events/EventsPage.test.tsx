@@ -159,6 +159,45 @@ describe('page Événements', () => {
     await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).includes('before=64a100000000000000000001'))).toBe(true));
   });
 
+  it('ignore une page suivante arrivée après un changement de filtres (Mission 23)', async () => {
+    let finishLoadMore!: (result: MockResponse) => void;
+    const otherEvent = { ...networkEvent, id: '64a100000000000000000002', source: { ip: '203.0.113.99', port: 1234 } };
+    setupApp('analyst', vi.fn()
+      .mockResolvedValueOnce(response(200, { events: [networkEvent], nextCursor: '64a100000000000000000001' }))
+      .mockImplementationOnce(() => new Promise<MockResponse>((resolve) => { finishLoadMore = resolve; }))
+      .mockResolvedValueOnce(response(200, { events: [], nextCursor: null })));
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole('link', { name: 'Consulter les événements' }));
+    await screen.findByText('192.0.2.10:50123');
+    await user.click(screen.getByRole('button', { name: 'Charger plus' }));
+
+    await user.selectOptions(screen.getByLabelText('Protocole'), 'udp');
+    await user.click(screen.getByRole('button', { name: 'Appliquer' }));
+    expect(await screen.findByText('Aucun événement ne correspond aux filtres.')).toBeInTheDocument();
+
+    finishLoadMore(response(200, { events: [otherEvent], nextCursor: null }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.getByText('Aucun événement ne correspond aux filtres.')).toBeInTheDocument();
+    expect(screen.queryByText('203.0.113.99:1234')).not.toBeInTheDocument();
+  });
+
+  it('ouvre le panneau de détail depuis un lien /events?eventId=… puis le ferme (Mission 23)', async () => {
+    const fetchMock = setupApp('analyst');
+    window.history.replaceState({}, '', `/events?eventId=${networkEvent.id}`);
+    const user = userEvent.setup();
+    render(<App />);
+
+    expect(await screen.findByRole('heading', { name: 'Détail de l’événement' })).toBeInTheDocument();
+    expect(await screen.findByText('Aucune prédiction enregistrée pour cet événement.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Analyser' }));
+    expect(await screen.findByText('Dernière analyse')).toBeInTheDocument();
+    expect(fetchMock.mock.calls.filter(([url]) => String(url) === '/api/v1/analysis')).toHaveLength(1);
+
+    await user.click(screen.getByRole('button', { name: 'Fermer le détail' }));
+    expect(screen.queryByRole('heading', { name: 'Détail de l’événement' })).not.toBeInTheDocument();
+  });
+
   it('indique les dates inversées sans lancer une requête de filtre', async () => {
     const fetchMock = setupApp('viewer');
     const user = userEvent.setup();

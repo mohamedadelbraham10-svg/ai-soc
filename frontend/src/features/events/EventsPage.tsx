@@ -1,7 +1,7 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ApiError } from '../../lib/api';
-import { useAuth } from '../../App';
+import { useAuth } from '../../lib/auth';
 import { createPrediction, fetchPredictions, type PredictionRecord } from '../predictions/predictionsApi';
 import { fetchEvent, fetchEvents, type EventFilters, type EventRecord } from './eventsApi';
 
@@ -22,125 +22,151 @@ function displayError(error: unknown): string {
   return error instanceof ApiError ? error.message : 'Impossible de charger les événements. Réessaie.';
 }
 
+function eventIdFromUrl(value: string | null): string | null {
+  return value && /^[a-f\d]{24}$/i.test(value) ? value : null;
+}
+
+// Chaque résultat asynchrone est rangé avec la clé (filtres ou identifiant) qui l'a produit.
+// L'état « chargement » se déduit d'une clé différente de la clé courante : aucune remise à zéro
+// synchrone dans les effets, et une réponse arrivée après un changement de filtre ou de sélection
+// ne peut plus écraser l'affichage courant (même modèle que la page Alertes).
+type EventListState = { key: string; events: EventRecord[]; nextCursor: string | null; error: string };
+type EventDetailState = { eventId: string; event: EventRecord | null; error: string };
+type AssociatedState = { eventId: string; items: PredictionRecord[]; error: string };
+
 export default function EventsPage() {
   const [searchParams] = useSearchParams();
   const { user } = useAuth();
   const canAnalyze = user?.role === 'admin' || user?.role === 'analyst';
-  const [events, setEvents] = useState<EventRecord[]>([]);
   const [filters, setFilters] = useState<EventFilters>({});
   const [draftFilters, setDraftFilters] = useState<EventFilters>({});
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [error, setError] = useState('');
   const [filterError, setFilterError] = useState('');
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [selectedEvent, setSelectedEvent] = useState<EventRecord | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [detailError, setDetailError] = useState('');
-  const [analysisLoading, setAnalysisLoading] = useState(false);
-  const [analysisError, setAnalysisError] = useState('');
-  const [associatedPredictions, setAssociatedPredictions] = useState<PredictionRecord[]>([]);
-  const [associatedLoading, setAssociatedLoading] = useState(false);
-  const [associatedError, setAssociatedError] = useState('');
+  const urlEventId = eventIdFromUrl(searchParams.get('eventId'));
+  const [seenUrlEventId, setSeenUrlEventId] = useState(urlEventId);
+  const [selectedId, setSelectedId] = useState<string | null>(urlEventId);
+  const selectedIdRef = useRef(selectedId);
+
+  // Un nouveau lien « /events?eventId=… » sélectionne l'événement, sans effet intermédiaire.
+  if (urlEventId !== seenUrlEventId) {
+    setSeenUrlEventId(urlEventId);
+    if (urlEventId) setSelectedId(urlEventId);
+  }
+
+  const listKey = JSON.stringify(filters);
+  const [list, setList] = useState<EventListState | null>(null);
+  const [loadingMoreKey, setLoadingMoreKey] = useState<string | null>(null);
+  const currentList = list?.key === listKey ? list : null;
+  const loading = currentList === null;
+  const loadingMore = loadingMoreKey === listKey;
+  const events = currentList?.events ?? [];
+  const nextCursor = currentList?.nextCursor ?? null;
+  const error = currentList?.error ?? '';
+
+  const [detail, setDetail] = useState<EventDetailState | null>(null);
+  const currentDetail = selectedId !== null && detail?.eventId === selectedId ? detail : null;
+  const detailLoading = selectedId !== null && currentDetail === null;
+  const selectedEvent = currentDetail?.event ?? null;
+  const detailError = currentDetail?.error ?? '';
+
+  const [associated, setAssociated] = useState<AssociatedState | null>(null);
+  const currentAssociated = selectedId !== null && associated?.eventId === selectedId ? associated : null;
+  const associatedLoading = selectedId !== null && currentAssociated === null;
+  const associatedPredictions = currentAssociated?.items ?? [];
+  const associatedError = currentAssociated?.error ?? '';
+
+  const [analyzingId, setAnalyzingId] = useState<string | null>(null);
+  const [analysisFailure, setAnalysisFailure] = useState<{ eventId: string; message: string } | null>(null);
+  const analysisLoading = selectedId !== null && analyzingId === selectedId;
+  const analysisError = analysisFailure && analysisFailure.eventId === selectedId ? analysisFailure.message : '';
 
   useEffect(() => {
-    const eventId = searchParams.get('eventId');
-    if (eventId && /^[a-f\d]{24}$/i.test(eventId)) setSelectedId(eventId);
-  }, [searchParams]);
+    selectedIdRef.current = selectedId;
+  }, [selectedId]);
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
-    setError('');
-    setEvents([]);
-    setNextCursor(null);
     fetchEvents(filters)
       .then((page) => {
-        if (!active) return;
-        setEvents(page.events);
-        setNextCursor(page.nextCursor);
+        if (active) setList({ key: listKey, events: page.events, nextCursor: page.nextCursor, error: '' });
       })
       .catch((requestError: unknown) => {
-        if (active) setError(displayError(requestError));
-      })
-      .finally(() => {
-        if (active) setLoading(false);
+        if (active) setList({ key: listKey, events: [], nextCursor: null, error: displayError(requestError) });
       });
     return () => { active = false; };
-  }, [filters]);
+  }, [filters, listKey]);
 
   useEffect(() => {
-    if (!selectedId) {
-      setSelectedEvent(null);
-      setDetailError('');
-      return;
-    }
-
+    if (!selectedId) return;
     let active = true;
-    setDetailLoading(true);
-    setSelectedEvent(null);
-    setDetailError('');
-    setAnalysisError('');
     fetchEvent(selectedId)
-      .then((event) => { if (active) setSelectedEvent(event); })
-      .catch((requestError: unknown) => { if (active) setDetailError(displayError(requestError)); })
-      .finally(() => { if (active) setDetailLoading(false); });
+      .then((event) => { if (active) setDetail({ eventId: selectedId, event, error: '' }); })
+      .catch((requestError: unknown) => {
+        if (active) setDetail({ eventId: selectedId, event: null, error: displayError(requestError) });
+      });
     return () => { active = false; };
   }, [selectedId]);
 
   useEffect(() => {
-    if (!selectedId) {
-      setAssociatedPredictions([]);
-      setAssociatedError('');
-      setAssociatedLoading(false);
-      return;
-    }
-
+    if (!selectedId) return;
     let active = true;
-    setAssociatedPredictions([]);
-    setAssociatedError('');
-    setAssociatedLoading(true);
     fetchPredictions({ eventId: selectedId })
-      .then((page) => { if (active) setAssociatedPredictions(page.items); })
-      .catch((requestError: unknown) => { if (active) setAssociatedError(displayError(requestError)); })
-      .finally(() => { if (active) setAssociatedLoading(false); });
+      .then((page) => { if (active) setAssociated({ eventId: selectedId, items: page.items, error: '' }); })
+      .catch((requestError: unknown) => {
+        if (active) setAssociated({ eventId: selectedId, items: [], error: displayError(requestError) });
+      });
     return () => { active = false; };
   }, [selectedId]);
 
   async function analyzeSelectedEvent() {
     if (!selectedEvent || !canAnalyze || analysisLoading) return;
-    setAnalysisError('');
-    setAnalysisLoading(true);
+    const eventId = selectedEvent.id;
+    // Les résultats ne sont affichés que si l'événement analysé est toujours celui sélectionné.
+    const stillSelected = () => selectedIdRef.current === eventId;
+    setAnalysisFailure(null);
+    setAnalyzingId(eventId);
     try {
-      const created = await createPrediction(selectedEvent.id);
-      setAssociatedPredictions((current) => [created, ...current.filter((item) => item.id !== created.id)]);
-      setAssociatedError('');
+      const created = await createPrediction(eventId);
+      if (stillSelected()) {
+        setAssociated((current) => ({
+          eventId,
+          items: [created, ...(current?.eventId === eventId ? current.items : []).filter((item) => item.id !== created.id)],
+          error: '',
+        }));
+      }
       try {
-        const page = await fetchPredictions({ eventId: selectedEvent.id });
-        setAssociatedPredictions(page.items);
+        const page = await fetchPredictions({ eventId });
+        if (stillSelected()) setAssociated({ eventId, items: page.items, error: '' });
       } catch {
-        setAssociatedError('Analyse enregistrée, mais impossible de rafraîchir la liste des prédictions.');
+        if (stillSelected()) {
+          setAssociated((current) => ({
+            eventId,
+            items: current?.eventId === eventId ? current.items : [created],
+            error: 'Analyse enregistrée, mais impossible de rafraîchir la liste des prédictions.',
+          }));
+        }
       }
     } catch (requestError) {
-      setAnalysisError(displayError(requestError));
+      setAnalysisFailure({ eventId, message: displayError(requestError) });
     } finally {
-      setAnalysisLoading(false);
+      setAnalyzingId((current) => (current === eventId ? null : current));
     }
   }
 
   async function loadMore() {
-    if (!nextCursor || loadingMore) return;
-    setError('');
-    setLoadingMore(true);
+    if (!currentList || !nextCursor || loadingMore) return;
+    // Une page suivante n'est ajoutée qu'à la liste des filtres qui l'ont demandée.
+    const key = listKey;
+    setList((current) => (current?.key === key ? { ...current, error: '' } : current));
+    setLoadingMoreKey(key);
     try {
       const page = await fetchEvents(filters, nextCursor);
-      setEvents((current) => [...current, ...page.events]);
-      setNextCursor(page.nextCursor);
+      setList((current) => (current?.key === key
+        ? { ...current, events: [...current.events, ...page.events], nextCursor: page.nextCursor }
+        : current));
     } catch (requestError) {
-      setError(displayError(requestError));
+      setList((current) => (current?.key === key ? { ...current, error: displayError(requestError) } : current));
     } finally {
-      setLoadingMore(false);
+      setLoadingMoreKey((current) => (current === key ? null : current));
     }
   }
 

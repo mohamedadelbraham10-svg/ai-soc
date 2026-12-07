@@ -13,24 +13,22 @@ function displayError(error: unknown): string {
 
 export default function PredictionDetailPage() {
   const { predictionId } = useParams();
-  const [prediction, setPrediction] = useState<PredictionRecord | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  // Le résultat est rangé avec l'identifiant qui l'a produit : changer d'identifiant affiche
+  // le chargement sans remise à zéro synchrone, et une réponse tardive est ignorée.
+  const [loaded, setLoaded] = useState<{ id: string; prediction: PredictionRecord | null; error: string } | null>(null);
+  const current = predictionId && loaded?.id === predictionId ? loaded : null;
+  const loading = Boolean(predictionId) && current === null;
+  const prediction = current?.prediction ?? null;
+  const error = predictionId ? current?.error ?? '' : 'Identifiant de prédiction manquant.';
 
   useEffect(() => {
+    if (!predictionId) return;
     let active = true;
-    setLoading(true);
-    setPrediction(null);
-    setError('');
-    if (!predictionId) {
-      setError('Identifiant de prédiction manquant.');
-      setLoading(false);
-      return () => { active = false; };
-    }
     fetchPrediction(predictionId)
-      .then((item) => { if (active) setPrediction(item); })
-      .catch((requestError: unknown) => { if (active) setError(displayError(requestError)); })
-      .finally(() => { if (active) setLoading(false); });
+      .then((item) => { if (active) setLoaded({ id: predictionId, prediction: item, error: '' }); })
+      .catch((requestError: unknown) => {
+        if (active) setLoaded({ id: predictionId, prediction: null, error: displayError(requestError) });
+      });
     return () => { active = false; };
   }, [predictionId]);
 

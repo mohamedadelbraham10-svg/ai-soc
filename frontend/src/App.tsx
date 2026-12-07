@@ -1,6 +1,7 @@
-import { createContext, useContext, useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { BrowserRouter, Link, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { ApiError, apiRequest } from './lib/api';
+import { AuthContext, useAuth, type SessionUser } from './lib/auth';
 import ImportsPage from './features/imports/ImportsPage';
 import EventsPage from './features/events/EventsPage';
 import PredictionsPage from './features/predictions/PredictionsPage';
@@ -9,22 +10,6 @@ import DashboardSummary from './features/dashboard/DashboardSummary';
 import AlertsPage from './features/alerts/AlertsPage';
 import EventDetailPage from './features/events/EventDetailPage';
 import AdminPage from './features/admin/AdminPage';
-
-export type SessionUser = {
-  id: string;
-  email: string;
-  displayName: string;
-  role: 'admin' | 'analyst' | 'viewer';
-};
-
-type AuthContextValue = {
-  user: SessionUser | null;
-  loading: boolean;
-  login: (email: string, password: string) => Promise<void>;
-  logout: () => Promise<void>;
-};
-
-const AuthContext = createContext<AuthContextValue | null>(null);
 
 function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<SessionUser | null>(null);
@@ -69,12 +54,6 @@ function AuthProvider({ children }: { children: ReactNode }) {
       {children}
     </AuthContext.Provider>
   );
-}
-
-export function useAuth(): AuthContextValue {
-  const context = useContext(AuthContext);
-  if (!context) throw new Error('useAuth doit être utilisé dans AuthProvider.');
-  return context;
 }
 
 function LoginPage() {

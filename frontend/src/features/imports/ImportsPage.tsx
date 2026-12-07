@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { ApiError } from '../../lib/api';
-import { useAuth } from '../../App';
+import { useAuth } from '../../lib/auth';
 import {
   fetchImports,
   fetchImportProfiles,

@@ -152,6 +152,30 @@ describe('page Prédictions', () => {
     expect(await screen.findByText('Aucune prédiction ne correspond aux filtres.')).toBeInTheDocument();
   });
 
+  it('ignore une page suivante arrivée après un changement de filtres (Mission 23)', async () => {
+    let finishLoadMore!: (result: MockResponse) => void;
+    setupApp('analyst', (url) => {
+      const params = new URL(url, 'http://localhost').searchParams;
+      if (params.has('eventId')) return response(200, { items: [], nextCursor: null });
+      if (params.has('before')) return new Promise<MockResponse>((resolve) => { finishLoadMore = resolve; });
+      return response(200, { items: [normalPrediction], nextCursor: '2026-10-01T12:00:00.000Z~66f2a4b8c123456789012345' });
+    });
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole('link', { name: 'Consulter les prédictions' }));
+    await screen.findByRole('cell', { name: 'Normal' });
+    await user.click(screen.getByRole('button', { name: 'Charger plus' }));
+
+    await user.type(screen.getByLabelText('Identifiant de l’événement'), normalPrediction.eventId);
+    await user.click(screen.getByRole('button', { name: 'Appliquer' }));
+    expect(await screen.findByText('Aucune prédiction ne correspond aux filtres.')).toBeInTheDocument();
+
+    finishLoadMore(response(200, { items: [anomalyPrediction], nextCursor: null }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.getByText('Aucune prédiction ne correspond aux filtres.')).toBeInTheDocument();
+    expect(screen.queryByRole('cell', { name: 'Signal d’anomalie' })).not.toBeInTheDocument();
+  });
+
   it.each([
     [normalPrediction, 'Le score est inférieur ou égal au seuil. Aucun signal d’anomalie n’a été produit par le modèle.'],
     [anomalyPrediction, 'Le score est supérieur au seuil défini par le modèle. L’événement est considéré comme atypique par le modèle. Ce résultat ne constitue pas une confirmation d’attaque.'],

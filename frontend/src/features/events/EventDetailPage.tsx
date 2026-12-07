@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ApiError } from '../../lib/api';
-import { useAuth } from '../../App';
+import { useAuth } from '../../lib/auth';
 import { fetchEvent, type EventRecord } from './eventsApi';
 import { createPrediction, fetchPredictions, type PredictionRecord } from '../predictions/predictionsApi';
 
@@ -9,16 +9,25 @@ function formatDate(value: string): string {
   return new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'medium' }).format(new Date(value));
 }
 
+type LoadedEvent = { eventId: string; event: EventRecord | null; predictions: PredictionRecord[]; error: string };
+
 export default function EventDetailPage() {
   const { eventId } = useParams();
   const { user } = useAuth();
   const canAnalyze = user?.role === 'admin' || user?.role === 'analyst';
-  const [event, setEvent] = useState<EventRecord | null>(null);
-  const [predictions, setPredictions] = useState<PredictionRecord[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [analysisLoading, setAnalysisLoading] = useState(false);
-  const [analysisError, setAnalysisError] = useState('');
+  // Les données sont rangées avec l'identifiant qui les a produites. Quand l'URL passe d'un
+  // événement à un autre (historique du navigateur), le composant est réutilisé : on affiche
+  // alors le chargement, jamais les données ou l'erreur de l'événement précédent.
+  const [loaded, setLoaded] = useState<LoadedEvent | null>(null);
+  const current = eventId && loaded?.eventId === eventId ? loaded : null;
+  const loading = Boolean(eventId) && current === null;
+  const event = current?.event ?? null;
+  const predictions = current?.predictions ?? [];
+  const error = eventId ? current?.error ?? '' : 'Identifiant d’événement manquant.';
+  const [analyzingId, setAnalyzingId] = useState<string | null>(null);
+  const [analysisFailure, setAnalysisFailure] = useState<{ eventId: string; message: string } | null>(null);
+  const analysisLoading = Boolean(eventId) && analyzingId === eventId;
+  const analysisError = analysisFailure && analysisFailure.eventId === eventId ? analysisFailure.message : '';
 
   useEffect(() => {
     if (!eventId) return;
@@ -27,30 +36,31 @@ export default function EventDetailPage() {
       fetchEvent(eventId),
       fetchPredictions({ eventId }),
     ]).then(([eventData, predictionPage]) => {
-      if (!active) return;
-      setEvent(eventData);
-      setPredictions(predictionPage.items);
+      if (active) setLoaded({ eventId, event: eventData, predictions: predictionPage.items, error: '' });
     }).catch((requestError: unknown) => {
       if (!active) return;
-      setError(requestError instanceof ApiError ? requestError.message : 'Impossible de charger cet événement.');
-      setEvent(null);
-    }).finally(() => {
-      if (active) setLoading(false);
+      const message = requestError instanceof ApiError ? requestError.message : 'Impossible de charger cet événement.';
+      setLoaded({ eventId, event: null, predictions: [], error: message });
     });
     return () => { active = false; };
   }, [eventId]);
 
   async function analyzeEvent() {
     if (!event || !canAnalyze || analysisLoading) return;
-    setAnalysisLoading(true);
-    setAnalysisError('');
+    const analyzedId = event.id;
+    setAnalyzingId(analyzedId);
+    setAnalysisFailure(null);
     try {
-      const created = await createPrediction(event.id);
-      setPredictions((current) => [created, ...current.filter((item) => item.id !== created.id)]);
+      const created = await createPrediction(analyzedId);
+      // Ajout uniquement aux prédictions de l'événement analysé, même si l'URL a changé entre-temps.
+      setLoaded((state) => (state?.eventId === analyzedId
+        ? { ...state, predictions: [created, ...state.predictions.filter((item) => item.id !== created.id)] }
+        : state));
     } catch (requestError) {
-      setAnalysisError(requestError instanceof ApiError ? requestError.message : 'Impossible de lancer l’analyse.');
+      const message = requestError instanceof ApiError ? requestError.message : 'Impossible de lancer l’analyse.';
+      setAnalysisFailure({ eventId: analyzedId, message });
     } finally {
-      setAnalysisLoading(false);
+      setAnalyzingId((state) => (state === analyzedId ? null : state));
     }
   }
 
