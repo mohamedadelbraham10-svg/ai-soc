@@ -16,6 +16,7 @@ import type {
   AnalysisReservationsStore,
   PublishedAnalysisResult,
 } from '../src/modules/analysis/analysis-reservations.types.js';
+import { testModelIdentity } from './helpers/ml-model-identity.js';
 
 const frontendOrigin = 'http://localhost:5173';
 const password = 'analysis-route-test-password';
@@ -26,6 +27,7 @@ const validRequest = { eventId: eventId.toHexString() };
 const mlResponse = {
   contract: 'ai-soc-flow-v1',
   model: 'isolation-forest-v1',
+  ...testModelIdentity,
   prediction: { anomaly: false, score: 0.1234, threshold: 0.5678 },
 };
 const networkEvent: EventDto = {
@@ -193,6 +195,7 @@ function makeHarness(options: {
         model: input.model,
         modelVersion: input.modelVersion,
         preprocessingVersion: input.preprocessingVersion,
+        modelSha256: input.modelSha256 ?? null,
         result: input.result,
         createdAt: input.createdAt.toISOString(),
         triggeredBy: input.triggeredBy.toHexString(),
@@ -219,6 +222,7 @@ function makeHarness(options: {
         model: input.model,
         modelVersion: input.modelVersion,
         preprocessingVersion: input.preprocessingVersion,
+        modelSha256: input.modelSha256 ?? null,
         result: input.result,
         createdAt: input.createdAt.toISOString(),
         triggeredBy: input.triggeredBy.toHexString(),
@@ -366,8 +370,12 @@ describe('POST /api/v1/analysis', () => {
       model: 'isolation-forest-v1',
       modelVersion: 'v1',
       preprocessingVersion: 'ai-soc-flow-v1',
+      // Mission 25B : l'empreinte de l'artefact renvoyée par FastAPI est conservée telle quelle.
+      modelSha256: testModelIdentity.model_sha256,
       result: mlResponse.prediction,
     });
+    expect(created[0]?.modelSha256).toBe(testModelIdentity.model_sha256);
+    expect(created[0]?.modelVersion).toBe(testModelIdentity.model_version);
     expect(response.body.prediction.id).toMatch(/^[a-f\d]{24}$/i);
     expect(response.body.prediction.createdAt).toEqual(expect.any(String));
     expect(response.body.prediction.triggeredBy).toBe(usersByRole.get(role)?._id.toHexString());

@@ -4,7 +4,9 @@ import {
   type MlPredictionResponse,
 } from './analysis.schemas.js';
 
-export const ML_PREDICT_URL = 'http://127.0.0.1:8000/predict';
+import { DEFAULT_ML_API_BASE_URL, parseMlApiBaseUrl } from '../../config/ml-api-url.js';
+
+export const ML_PREDICT_URL = `${DEFAULT_ML_API_BASE_URL}/predict`;
 const requestTimeoutMs = 5_000;
 
 export interface AnalysisPredictionClient {
@@ -19,12 +21,20 @@ export class MlApiUnavailableError extends Error {
 }
 
 export class MlApiClient implements AnalysisPredictionClient {
-  constructor(private readonly fetchImpl: typeof fetch = fetch) {}
+  private readonly predictUrl: string;
+
+  constructor(
+    private readonly fetchImpl: typeof fetch = fetch,
+    baseUrl: string = DEFAULT_ML_API_BASE_URL,
+  ) {
+    // Revalidation défensive : un appelant ne peut pas contourner la règle « bouclage local ».
+    this.predictUrl = `${parseMlApiBaseUrl(baseUrl)}/predict`;
+  }
 
   async predict(input: AnalysisRequest): Promise<MlPredictionResponse> {
     let response: Response;
     try {
-      response = await this.fetchImpl(ML_PREDICT_URL, {
+      response = await this.fetchImpl(this.predictUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify(input),

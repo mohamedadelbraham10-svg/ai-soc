@@ -14,6 +14,7 @@ import { ImportsRepository } from '../src/modules/imports/imports.repository.js'
 import type { NormalizedNetworkEvent } from '../src/modules/imports/imports.types.js';
 import { PredictionsRepository } from '../src/modules/predictions/predictions.repository.js';
 import { createIsolatedMongoDatabase, type TemporaryMongoDatabase } from './helpers/mongodb-test-database.js';
+import { testModelIdentity } from './helpers/ml-model-identity.js';
 
 /**
  * Mission 22 : reproductions sur un vrai MongoDB (base isolée ai_soc_m21b_m22_t_<uuid>).
@@ -57,7 +58,7 @@ testSuite('M22 — backend sur MongoDB réel', () => {
     const analysisClient: AnalysisPredictionClient = {
       predict: async () => {
         mlCalls += 1;
-        return { contract: 'ai-soc-flow-v1', model: 'isolation-forest-v1', prediction: { anomaly: true, score: 0.7, threshold: 0.15 } };
+        return { contract: 'ai-soc-flow-v1', model: 'isolation-forest-v1', ...testModelIdentity, prediction: { anomaly: true, score: 0.7, threshold: 0.15 } };
       },
     };
     const config: AppConfig = {

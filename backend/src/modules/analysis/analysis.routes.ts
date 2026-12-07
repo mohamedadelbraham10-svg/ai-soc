@@ -12,7 +12,6 @@ import { MlApiClient, MlApiUnavailableError } from './ml-api.client.js';
 import type { AnalysisPredictionClient } from './ml-api.client.js';
 
 const preprocessingVersion = 'ai-soc-flow-v1';
-const modelVersion = 'v1';
 
 /** Lecture de l'état d'un import (Mission 22). Absent : contrôle désactivé (montages de test historiques). */
 export type AnalysisImportLookup = {
@@ -217,7 +216,9 @@ export function createAnalysisRouter(
               eventId,
               importId: new ObjectId(event.importId),
               model: result.model,
-              modelVersion,
+              // Mission 25B : version et empreinte proviennent de l'artefact chargé par FastAPI.
+              modelVersion: result.model_version,
+              modelSha256: result.model_sha256,
               preprocessingVersion,
               result: result.prediction,
               createdAt: new Date(),
@@ -406,6 +407,7 @@ function matchesPublishedResult(
     && prediction.model === publishedResult.model
     && prediction.modelVersion === publishedResult.modelVersion
     && prediction.preprocessingVersion === publishedResult.preprocessingVersion
+    && prediction.modelSha256 === (publishedResult.modelSha256 ?? null)
     && prediction.result.anomaly === publishedResult.result.anomaly
     && prediction.result.score === publishedResult.result.score
     && prediction.result.threshold === publishedResult.result.threshold

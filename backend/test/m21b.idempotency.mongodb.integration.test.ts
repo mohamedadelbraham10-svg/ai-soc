@@ -23,6 +23,7 @@ import {
   createIsolatedMongoDatabase,
   type TemporaryMongoDatabase,
 } from './helpers/mongodb-test-database.js';
+import { testModelIdentity } from './helpers/ml-model-identity.js';
 
 /**
  * Mission 21B : preuves d'atomicité sur un vrai serveur MongoDB.
@@ -317,7 +318,7 @@ testSuite('M21B — route d’analyse avec réservation conservée (MongoDB rée
     const client: AnalysisPredictionClient = {
       predict: async () => {
         mlCalls += 1;
-        return { contract: 'ai-soc-flow-v1', model: 'isolation-forest-v1', prediction: { anomaly: true, score: 0.7, threshold: 0.15 } };
+        return { contract: 'ai-soc-flow-v1', model: 'isolation-forest-v1', ...testModelIdentity, prediction: { anomaly: true, score: 0.7, threshold: 0.15 } };
       },
     };
     app = express();

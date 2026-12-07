@@ -485,13 +485,44 @@ describe('AlertsRepository', () => {
   });
 });
 
-describe('getAlertPriority', () => {
+describe('getAlertPriority (Mission 25B : part de la plage ]seuil, 1])', () => {
+  // Seuil 0,5 : plage utile de largeur 0,5 ; bornes à 0,625 / 0,75 / 0,875.
   it.each([
-    [0.59, 0.5, 'low'],
-    [0.6, 0.5, 'medium'],
+    [0.5000001, 0.5, 'low'],
+    [0.6249999, 0.5, 'low'],
+    [0.625, 0.5, 'medium'],
+    [0.7499999, 0.5, 'medium'],
     [0.75, 0.5, 'high'],
+    [0.8749999, 0.5, 'high'],
+    [0.875, 0.5, 'critical'],
     [1, 0.5, 'critical'],
-  ] as const)('classe un écart score-seuil de %s - %s comme %s', (score, threshold, expected) => {
+  ] as const)('classe le score %s avec le seuil %s comme %s', (score, threshold, expected) => {
     expect(getAlertPriority(score, threshold)).toBe(expected);
+  });
+
+  it('applique les mêmes parts de plage au seuil réel du modèle de démonstration', () => {
+    const threshold = 0.5566798739756987;
+    const width = 1 - threshold;
+    expect(getAlertPriority(threshold + width * 0.25, threshold)).toBe('medium');
+    expect(getAlertPriority(threshold + width * 0.5, threshold)).toBe('high');
+    expect(getAlertPriority(threshold + width * 0.75, threshold)).toBe('critical');
+    // Scores mesurés en Mission 25 : transfert de 10 Go (0,704) et valeurs extrêmes (0,731).
+    expect(getAlertPriority(0.7035, threshold)).toBe('medium');
+    expect(getAlertPriority(0.7313, threshold)).toBe('medium');
+    expect(getAlertPriority(0.5635, threshold)).toBe('low');
+  });
+
+  it.each([
+    ['score égal au seuil', 0.5, 0.5],
+    ['score sous le seuil', 0.4, 0.5],
+    ['score non fini', Number.NaN, 0.5],
+    ['seuil non fini', 0.9, Number.POSITIVE_INFINITY],
+    ['seuil au maximum du domaine', 1, 1],
+  ] as const)('reste en priorité low pour un %s', (_label, score, threshold) => {
+    expect(getAlertPriority(score, threshold)).toBe('low');
+  });
+
+  it('borne un score hors domaine (> 1) au niveau critical sans erreur', () => {
+    expect(getAlertPriority(1.5, 0.5)).toBe('critical');
   });
 });

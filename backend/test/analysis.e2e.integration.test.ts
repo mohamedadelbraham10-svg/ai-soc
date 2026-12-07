@@ -46,12 +46,16 @@ testSuite('E2E réel React/API/FastAPI/MongoDB', () => {
   let viewer: UserDocument;
   let originalEvent: NormalizedNetworkEvent;
   let temporaryDatabase: TemporaryMongoDatabase | undefined;
+  // Mission 25B : empreinte annoncée par le FastAPI réellement démarré.
+  let servedModelSha256 = '';
 
   beforeAll(async () => {
     const health = await fetch('http://127.0.0.1:8000/health');
     if (!health.ok) throw new Error('FastAPI ne répond pas sur http://127.0.0.1:8000/health.');
-    const healthBody = await health.json() as { model?: string; preprocessing?: string };
+    const healthBody = await health.json() as { model?: string; preprocessing?: string; model_sha256?: string };
     expect(healthBody).toMatchObject({ model: 'isolation-forest-v1', preprocessing: 'ai-soc-flow-v1' });
+    expect(healthBody.model_sha256).toMatch(/^[a-f0-9]{64}$/);
+    servedModelSha256 = healthBody.model_sha256!;
 
     client = new MongoClient(mongoUri!);
     await client.connect();
@@ -115,6 +119,7 @@ testSuite('E2E réel React/API/FastAPI/MongoDB', () => {
       model: string;
       modelVersion: string;
       preprocessingVersion: string;
+      modelSha256: string | null;
       result: { anomaly: boolean; score: number; threshold: number };
       createdAt: string;
     };
@@ -123,6 +128,8 @@ testSuite('E2E réel React/API/FastAPI/MongoDB', () => {
       model: 'isolation-forest-v1',
       modelVersion: 'v1',
       preprocessingVersion: 'ai-soc-flow-v1',
+      // La prédiction porte l'empreinte de l'artefact que FastAPI a réellement chargé.
+      modelSha256: servedModelSha256,
     });
     expect(prediction.result).toEqual({
       anomaly: expect.any(Boolean), score: expect.any(Number), threshold: expect.any(Number),

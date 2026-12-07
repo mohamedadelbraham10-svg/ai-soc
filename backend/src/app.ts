@@ -16,7 +16,7 @@ import type { EventsStore } from './modules/events/events.types.js';
 import { createImportsRouter } from './modules/imports/imports.routes.js';
 import { ImportsRepository } from './modules/imports/imports.repository.js';
 import { createAnalysisRouter } from './modules/analysis/analysis.routes.js';
-import type { AnalysisPredictionClient } from './modules/analysis/ml-api.client.js';
+import { MlApiClient, type AnalysisPredictionClient } from './modules/analysis/ml-api.client.js';
 import { AnalysisReservationsRepository } from './modules/analysis/analysis-reservations.repository.js';
 import type { AnalysisReservationsStore } from './modules/analysis/analysis-reservations.types.js';
 import { PredictionsRepository } from './modules/predictions/predictions.repository.js';
@@ -88,7 +88,7 @@ export function createApp({
     eventStore,
     predictionStore,
     analysisReservationStore,
-    analysisClient,
+    analysisClient ?? new MlApiClient(fetch, config.mlApiBaseUrl),
     alertStore,
     importStore,
   ));

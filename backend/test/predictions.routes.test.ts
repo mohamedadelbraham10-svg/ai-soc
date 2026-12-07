@@ -24,6 +24,7 @@ const prediction: PredictionDto = {
   model: 'isolation-forest-v1',
   modelVersion: 'v1',
   preprocessingVersion: 'ai-soc-flow-v1',
+  modelSha256: null,
   result: { anomaly: true, score: 0.7, threshold: 0.5 },
   createdAt: '2026-10-01T12:00:00.000Z',
   triggeredBy: triggeredBy.toHexString(),

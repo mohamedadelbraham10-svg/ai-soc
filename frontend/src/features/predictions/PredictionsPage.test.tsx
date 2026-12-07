@@ -176,6 +176,26 @@ describe('page Prédictions', () => {
     expect(screen.queryByRole('cell', { name: 'Signal d’anomalie' })).not.toBeInTheDocument();
   });
 
+  it('affiche l’empreinte du modèle, ou indique son absence pour une ancienne prédiction (Mission 25B)', async () => {
+    const traced = { ...anomalyPrediction, modelSha256: 'ab'.repeat(32) };
+    window.history.replaceState({}, '', `/predictions/${normalPrediction.id}`);
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/v1/auth/me') return response(200, { user: { id: 'u', email: 'v@example.test', displayName: 'v', role: 'viewer' } });
+      if (url === `/api/v1/predictions/${normalPrediction.id}`) return response(200, { prediction: normalPrediction });
+      if (url === `/api/v1/predictions/${traced.id}`) return response(200, { prediction: traced });
+      return response(404, { error: { message: 'Introuvable' } });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const { unmount } = render(<App />);
+    expect(await screen.findByText('Non enregistrée (prédiction antérieure à la Mission 25B)')).toBeInTheDocument();
+    unmount();
+
+    window.history.replaceState({}, '', `/predictions/${traced.id}`);
+    render(<App />);
+    expect(await screen.findByText(traced.modelSha256)).toBeInTheDocument();
+  });
+
   it.each([
     [normalPrediction, 'Le score est inférieur ou égal au seuil. Aucun signal d’anomalie n’a été produit par le modèle.'],
     [anomalyPrediction, 'Le score est supérieur au seuil défini par le modèle. L’événement est considéré comme atypique par le modèle. Ce résultat ne constitue pas une confirmation d’attaque.'],

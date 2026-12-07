@@ -14,6 +14,8 @@ export type PredictionDocument = {
   model: 'isolation-forest-v1';
   modelVersion: 'v1';
   preprocessingVersion: string;
+  /** SHA-256 de l'artefact chargé par FastAPI. Absent des prédictions antérieures à la Mission 25B. */
+  modelSha256?: string;
   result: PredictionResult;
   createdAt: Date;
   triggeredBy: ObjectId;
@@ -39,6 +41,8 @@ export type PredictionDto = {
   model: PredictionDocument['model'];
   modelVersion: PredictionDocument['modelVersion'];
   preprocessingVersion: string;
+  /** null pour une prédiction antérieure à la Mission 25B (empreinte non enregistrée). */
+  modelSha256: string | null;
   result: PredictionResult;
   createdAt: string;
   triggeredBy: string;

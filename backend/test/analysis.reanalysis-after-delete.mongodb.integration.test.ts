@@ -15,6 +15,7 @@ import type { NormalizedNetworkEvent } from '../src/modules/imports/imports.type
 import { PredictionsRepository } from '../src/modules/predictions/predictions.repository.js';
 import { createPredictionsRouter } from '../src/modules/predictions/predictions.routes.js';
 import { createIsolatedMongoDatabase, type TemporaryMongoDatabase } from './helpers/mongodb-test-database.js';
+import { testModelIdentity } from './helpers/ml-model-identity.js';
 
 /**
  * Scénario P1-2 : suppression logique d’une prédiction puis ré-analyse du même événement.
@@ -81,6 +82,7 @@ testSuite('intégration MongoDB : ré-analyse après suppression d’une prédic
         return {
           contract: 'ai-soc-flow-v1',
           model: 'isolation-forest-v1',
+          ...testModelIdentity,
           prediction: { anomaly: true, score: 0.7, threshold: 0.15 },
         };
       },

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import asynccontextmanager
+import hashlib
 from pathlib import Path
 from typing import Literal
 
@@ -53,10 +54,22 @@ class PredictionDetails(BaseModel):
 class PredictResponse(BaseModel):
     contract: Literal["ai-soc-flow-v1"]
     model: Literal["isolation-forest-v1"]
+    model_name: str
+    model_version: str
+    model_sha256: str
     prediction: PredictionDetails
 
 
 PredictorLoader = Callable[[str | Path], BaselinePredictor]
+
+
+def artifact_sha256(path: str | Path) -> str:
+    """Empreinte SHA-256 du fichier d'artefact, lu par blocs (aucune écriture)."""
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as artifact:
+        for block in iter(lambda: artifact.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
 
 
 def create_app(
@@ -69,11 +82,20 @@ def create_app(
     async def lifespan(application: FastAPI):
         loader = predictor_loader or BaselinePredictor.load
         try:
-            application.state.predictor = loader(model_path)
+            # Mission 25B : l'empreinte est calculée sur le fichier réellement chargé. Elle est
+            # mesurée avant et après le chargement ; si le fichier a changé entre-temps, le
+            # service refuse de démarrer plutôt que d'annoncer une empreinte fausse.
+            digest_before = artifact_sha256(model_path)
+            predictor = loader(model_path)
+            digest_after = artifact_sha256(model_path)
         except Exception as error:
             raise RuntimeError(
                 "The configured Isolation Forest artifact is missing or invalid."
             ) from error
+        if digest_before != digest_after:
+            raise RuntimeError("The Isolation Forest artifact changed while it was being loaded.")
+        application.state.predictor = predictor
+        application.state.model_sha256 = digest_after
         yield
 
     application = FastAPI(
@@ -97,12 +119,13 @@ def create_app(
         )
 
     @application.get("/health")
-    def health() -> dict[str, str]:
+    def health(request: Request) -> dict[str, str]:
         return {
             "status": "ok",
             "service": "ai-soc-ml",
             "model": MODEL_ID,
             "preprocessing": PREPROCESSING_VERSION,
+            "model_sha256": request.app.state.model_sha256,
         }
 
     @application.post("/predict", response_model=PredictResponse)
@@ -129,6 +152,9 @@ def create_app(
         return PredictResponse(
             contract=FEATURE_CONTRACT,
             model=MODEL_ID,
+            model_name=result["model"]["name"],
+            model_version=result["model"]["version"],
+            model_sha256=request.app.state.model_sha256,
             prediction=PredictionDetails(
                 anomaly=prediction["label"] == "anomaly",
                 score=prediction["anomaly_score"],

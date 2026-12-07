@@ -22,6 +22,10 @@ export const mlAnalysisRequestSchema = z.object({
 export const mlPredictionResponseSchema = z.object({
   contract: z.literal('ai-soc-flow-v1'),
   model: z.literal('isolation-forest-v1'),
+  // Mission 25B : identité de l'artefact réellement chargé par FastAPI.
+  model_name: z.literal('isolation-forest'),
+  model_version: z.literal('v1'),
+  model_sha256: z.string().regex(/^[a-f0-9]{64}$/),
   prediction: z.object({
     anomaly: z.boolean(),
     score: z.number().finite(),

@@ -165,6 +165,7 @@ function toPredictionDto(document: PredictionDocument): PredictionDto {
     model: document.model,
     modelVersion: document.modelVersion,
     preprocessingVersion: document.preprocessingVersion,
+    modelSha256: document.modelSha256 ?? null,
     result: {
       anomaly: document.result.anomaly,
       score: document.result.score,

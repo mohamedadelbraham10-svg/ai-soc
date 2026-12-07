@@ -2,16 +2,24 @@
 
 Une alerte est créée après la persistance d’une prédiction dont `result.anomaly` vaut `true`. Les prédictions normales n’en créent pas. `predictionId` porte un index MongoDB unique et la création utilise un upsert : une nouvelle tentative de traitement d’une même prédiction retrouve l’alerte existante. Les prédictions ne sont ni modifiées ni remplacées. Une nouvelle exécution d’analyse du même événement réutilise sa prédiction persistée et peut retenter la création de l’alerte après un échec; un événement distinct peut produire une autre prédiction, même si ses caractéristiques sont identiques.
 
-Une alerte décrit un **signal d’anomalie**, pas une attaque confirmée. Le score n’est pas une probabilité ni une mesure de sévérité métier. Pour aider au triage, la priorité opérationnelle compare `score - threshold` :
+Une alerte décrit un **signal d’anomalie**, pas une attaque confirmée. Le score n’est pas une probabilité ni une mesure de sévérité métier.
 
-| Priorité | Marge du score au-dessus du seuil |
-|---|---:|
-| Low | inférieure à `0.10` |
-| Medium | de `0.10` inclus à `0.25` exclu |
-| High | de `0.25` inclus à `0.50` exclu |
-| Critical | supérieure ou égale à `0.50` |
+### Priorité de triage (Mission 25B)
 
-Cette règle fixe ne prédit pas l’impact d’un incident; elle ne sert qu’au triage et ne modifie pas la décision du modèle. Toute anomalie signalée dont la marge est négative ou faible reste de priorité Low.
+Le score d’Isolation Forest est compris entre 0 et 1, et une alerte n’existe que si `score > threshold`. La plage utile ]threshold, 1] est découpée en quatre parts égales. La priorité dépend de la position du score dans cette plage : `(score − threshold) / (1 − threshold)`.
+
+| Priorité | Position dans ]threshold, 1] | Score correspondant avec le seuil actuel (0,5567) |
+|---|---:|---:|
+| Low | moins de 25 % | moins de 0,6675 |
+| Medium | de 25 % inclus à 50 % exclu | de 0,6675 à 0,7783 |
+| High | de 50 % inclus à 75 % exclu | de 0,7783 à 0,8892 |
+| Critical | 75 % ou plus | 0,8892 ou plus |
+
+**C’est une heuristique de triage, pas une gravité validée** : aucun jeu de données étiqueté ne relie ces niveaux à l’impact réel d’un incident. Elle ne modifie ni le score, ni le seuil, ni la décision du modèle. Un score non fini, un seuil non fini ou égal à 1, ou un score qui ne dépasse pas le seuil donnent `low`.
+
+Avec le modèle de démonstration actuel, entraîné sur des données synthétiques, les scores observés ne dépassent pas environ 0,80 (20 000 entrées aléatoires et extrêmes testées en Mission 25B). `High` est donc rare et `Critical` n’est pas atteignable en pratique. C’est une propriété de ce modèle ; le découpage ne lui est pas ajusté.
+
+**Alertes existantes.** La priorité est calculée **une seule fois, à la création** de l’alerte, puis enregistrée. Elle n’est pas recalculée. Les alertes créées avant la Mission 25B gardent la priorité de l’ancienne règle, qui utilisait des marges fixes de 0,10, 0,25 et 0,50. Dans la base de développement, 2 alertes sur 4 seraient `low` avec la nouvelle règle mais restent `medium`. Un recalcul demanderait une migration explicitement autorisée.
 
 Les statuts sont `open`, `investigating` et `resolved`. Les transitions sont `open` → `investigating`, `investigating` → `resolved` ou `open`, et `open` → `resolved` avec une justification. Une alerte résolue ne peut plus recevoir de modification ordinaire; l’action explicite de réouverture la replace en investigation.
 

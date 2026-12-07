@@ -17,6 +17,7 @@ import {
   createTemporaryMongoDatabase,
   type TemporaryMongoDatabase,
 } from './helpers/mongodb-test-database.js';
+import { testModelIdentity } from './helpers/ml-model-identity.js';
 
 const mongoUri = process.env.AI_SOC_MONGODB_TEST_URI;
 const testSuite = mongoUri ? describe : describe.skip;
@@ -86,6 +87,7 @@ testSuite('intégration MongoDB réelle des prédictions', () => {
         return {
           contract: 'ai-soc-flow-v1',
           model: 'isolation-forest-v1',
+          ...testModelIdentity,
           prediction: { anomaly: true, score: 0.7, threshold: 0.15 },
         };
       },

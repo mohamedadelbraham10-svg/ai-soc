@@ -169,6 +169,8 @@ export class AnalysisReservationsRepository implements AnalysisReservationsStore
       'publishedResult.model': result.model,
       'publishedResult.modelVersion': result.modelVersion,
       'publishedResult.preprocessingVersion': result.preprocessingVersion,
+      // null correspond aussi à un champ absent : réservations antérieures à la Mission 25B.
+      'publishedResult.modelSha256': result.modelSha256 ?? null,
       'publishedResult.result.anomaly': result.result.anomaly,
       'publishedResult.result.score': result.result.score,
       'publishedResult.result.threshold': result.result.threshold,

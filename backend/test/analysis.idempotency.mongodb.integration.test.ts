@@ -8,6 +8,7 @@ import { AlertsRepository } from '../src/modules/alerts/alerts.repository.js';
 import type { AnalysisPredictionClient } from '../src/modules/analysis/ml-api.client.js';
 import { AnalysisReservationsRepository } from '../src/modules/analysis/analysis-reservations.repository.js';
 import { createAnalysisRouter } from '../src/modules/analysis/analysis.routes.js';
+import { testModelIdentity } from './helpers/ml-model-identity.js';
 import { MlApiUnavailableError } from '../src/modules/analysis/ml-api.client.js';
 import type { PublishedAnalysisResult } from '../src/modules/analysis/analysis-reservations.types.js';
 import { EventsRepository } from '../src/modules/events/events.repository.js';
@@ -129,6 +130,7 @@ testSuite('idempotence de l’analyse avec MongoDB réel', () => {
           return {
             contract: 'ai-soc-flow-v1',
             model: 'isolation-forest-v1',
+            ...testModelIdentity,
             prediction: {
               anomaly: call === 2,
               score: call === 2 ? 0.9 : 0.2,
@@ -144,6 +146,7 @@ testSuite('idempotence de l’analyse avec MongoDB réel', () => {
         return {
           contract: 'ai-soc-flow-v1',
           model: 'isolation-forest-v1',
+          ...testModelIdentity,
           prediction: { anomaly, score: anomaly ? 0.8 : 0.1, threshold: 0.5 },
         };
       },

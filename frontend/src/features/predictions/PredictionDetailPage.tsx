@@ -56,6 +56,7 @@ export default function PredictionDetailPage() {
               <div><dt className="text-slate-400">Threshold</dt><dd className="mt-1">{prediction.result.threshold}</dd></div>
               <div><dt className="text-slate-400">Modèle</dt><dd className="mt-1">{prediction.model} · {prediction.modelVersion}</dd></div>
               <div><dt className="text-slate-400">Préprocessing</dt><dd className="mt-1">{prediction.preprocessingVersion}</dd></div>
+              <div className="sm:col-span-2"><dt className="text-slate-400">Empreinte SHA-256 du modèle</dt><dd className="mt-1 break-all font-mono text-xs">{prediction.modelSha256 ?? 'Non enregistrée (prédiction antérieure à la Mission 25B)'}</dd></div>
               <div><dt className="text-slate-400">Analysé le</dt><dd className="mt-1">{formatDate(prediction.createdAt)}</dd></div>
               <div className="sm:col-span-2"><dt className="text-slate-400">Utilisateur initiateur</dt><dd className="mt-1 break-all">{prediction.triggeredBy}</dd></div>
             </dl>

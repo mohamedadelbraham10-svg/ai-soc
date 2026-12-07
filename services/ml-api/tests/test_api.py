@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -22,6 +23,11 @@ VALID_REQUEST = {
 }
 
 
+def _file_sha256(path: Path) -> str:
+    """Empreinte recalculée indépendamment du service, depuis le fichier lui-même."""
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 def test_health_reports_service_model_and_preprocessing() -> None:
     with TestClient(create_app()) as client:
         response = client.get("/health")
@@ -32,6 +38,7 @@ def test_health_reports_service_model_and_preprocessing() -> None:
         "service": "ai-soc-ml",
         "model": "isolation-forest-v1",
         "preprocessing": "ai-soc-flow-v1",
+        "model_sha256": _file_sha256(MODEL_ARTIFACT_PATH),
     }
     assert "mnt/" not in response.text
 
@@ -42,9 +49,12 @@ def test_predict_returns_stable_contract_model_score_and_threshold() -> None:
 
     assert response.status_code == 200
     body = response.json()
-    assert set(body) == {"contract", "model", "prediction"}
+    assert set(body) == {"contract", "model", "model_name", "model_version", "model_sha256", "prediction"}
     assert body["contract"] == "ai-soc-flow-v1"
     assert body["model"] == "isolation-forest-v1"
+    assert body["model_name"] == "isolation-forest"
+    assert body["model_version"] == "v1"
+    assert body["model_sha256"] == _file_sha256(MODEL_ARTIFACT_PATH)
     assert set(body["prediction"]) == {"anomaly", "score", "threshold"}
     assert isinstance(body["prediction"]["anomaly"], bool)
     assert isinstance(body["prediction"]["score"], float)
@@ -137,3 +147,29 @@ def test_missing_or_invalid_artifact_fails_startup_without_training(
 
     if artifact_state == "invalid":
         assert model_path.read_bytes() == b"not a joblib artifact"
+
+
+def test_model_sha256_is_computed_from_the_loaded_artifact_file(tmp_path: Path) -> None:
+    """Mission 25B : l'empreinte suit le fichier chargé, pas une valeur écrite en dur."""
+    copied = tmp_path / "copie.joblib"
+    copied.write_bytes(MODEL_ARTIFACT_PATH.read_bytes())
+
+    with TestClient(create_app(model_path=copied)) as client:
+        health = client.get("/health").json()
+        predicted = client.post("/predict", json=VALID_REQUEST).json()
+
+    assert health["model_sha256"] == predicted["model_sha256"] == _file_sha256(copied)
+
+
+def test_artifact_modified_during_loading_fails_startup(tmp_path: Path) -> None:
+    """Si le fichier change pendant le chargement, l'empreinte ne serait pas fiable : refus."""
+    model_path = tmp_path / "model.joblib"
+    model_path.write_bytes(b"version initiale")
+
+    def loader_that_sees_a_change(path: str | Path) -> BaselinePredictor:
+        Path(path).write_bytes(b"version remplacee")
+        return Mock(spec=BaselinePredictor)
+
+    with pytest.raises(RuntimeError, match="changed while it was being loaded"):
+        with TestClient(create_app(model_path=model_path, predictor_loader=loader_that_sees_a_change)):
+            pass

@@ -7,6 +7,8 @@ export type PredictionRecord = {
   model: string;
   modelVersion: string;
   preprocessingVersion: string;
+  /** SHA-256 de l'artefact du modèle ; null pour une prédiction antérieure à la Mission 25B. */
+  modelSha256?: string | null;
   result: { anomaly: boolean; score: number; threshold: number };
   createdAt: string;
   triggeredBy: string;
