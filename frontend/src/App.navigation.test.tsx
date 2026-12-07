@@ -60,6 +60,7 @@ function setupApp(role: 'admin' | 'analyst' | 'viewer') {
     const url = String(input);
     if (url === '/api/v1/auth/me') return response(200, { user: activeUser });
     if (url === '/api/v1/dashboard/summary') return response(200, { summary: { totalEvents: 1, totalPredictions: 0, anomalySignals: 0, normalPredictions: 0 } });
+    if (url === '/api/v1/admin/users') return response(200, { users: [activeUser] });
     if (url === '/api/v1/imports/profiles') return response(200, { profiles: importProfiles });
     if (url.startsWith('/api/v1/imports?')) {
       return response(200, { imports: [importHistory], nextCursor: null });
@@ -131,8 +132,8 @@ describe('navigation et intégration Sprint 2', () => {
     expect(navigation).toHaveClass('gap-x-6');
 
     await user.click(adminLink);
-    expect(await screen.findByRole('heading', { name: 'Espace administrateur' })).toBeInTheDocument();
-    await user.click(screen.getByRole('link', { name: 'Retour' }));
+    expect(await screen.findByRole('heading', { name: 'Gestion des utilisateurs' })).toBeInTheDocument();
+    await user.click(screen.getByRole('link', { name: "Retour à l'accueil" }));
     await user.click(await screen.findByRole('link', { name: 'Consulter les imports' }));
     expect(await screen.findByRole('heading', { name: 'Imports de données' })).toBeInTheDocument();
   });

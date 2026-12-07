@@ -88,14 +88,19 @@ describe('régressions Sprint 1 — authentification et rôles', () => {
     window.history.replaceState({}, '', '/admin');
     const { unmount } = render(<App />);
     expect(await screen.findByText('Bonjour Lecteur.')).toBeInTheDocument();
-    await waitFor(() => expect(screen.queryByRole('heading', { name: 'Espace administrateur' })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'Gestion des utilisateurs' })).not.toBeInTheDocument());
     unmount();
 
     vi.unstubAllGlobals();
     window.history.replaceState({}, '', '/admin');
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response(200, { user: admin })));
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/v1/auth/me') return response(200, { user: admin });
+      if (url === '/api/v1/admin/users') return response(200, { users: [admin] });
+      return response(404, {});
+    }));
     render(<App />);
-    expect(await screen.findByRole('heading', { name: 'Espace administrateur' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Gestion des utilisateurs' })).toBeInTheDocument();
   });
 
   it('ferme localement la session après un logout réussi', async () => {

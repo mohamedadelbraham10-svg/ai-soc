@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from '../../App';
-import type { AlertHistoryRecord, AlertStatus } from './alertsApi';
+import type { AlertCommentRecord, AlertHistoryRecord, AlertStatus } from './alertsApi';
 
 function response(status: number, body: unknown) {
   return { ok: status >= 200 && status < 300, status, json: async () => body };
@@ -19,15 +19,21 @@ const alert = {
   priority: 'high',
   status: 'open',
   assignedTo: null,
+  assignedBy: null,
+  assignedAt: null,
   createdAt: '2026-11-06T12:00:00.000Z',
   updatedAt: '2026-11-06T12:00:00.000Z',
   resolvedAt: null,
 };
 
-function setup(role: 'analyst' | 'viewer', initialPath = '/alerts') {
+function setup(role: 'admin' | 'analyst' | 'viewer', initialPath = '/alerts', initialStatus: AlertStatus = 'open') {
   window.history.replaceState({}, '', initialPath);
-  let currentStatus: AlertStatus = 'open';
+  let currentStatus = initialStatus;
+  let assignedTo: string | null = null;
+  let comments: AlertCommentRecord[] = [];
+  let failStatus: { code: string; message: string } | null = null;
   let history: AlertHistoryRecord[] = [{
+    action: 'created',
     previousStatus: 'open',
     newStatus: 'open',
     changedBy: 'creator-id',
@@ -48,11 +54,17 @@ function setup(role: 'analyst' | 'viewer', initialPath = '/alerts') {
       return response(200, { assignees: [{ id: 'analyst-id', displayName: 'SOC Analyst', role: 'analyst' }] });
     }
     if (url.startsWith('/api/v1/alerts?')) {
-      return response(200, { items: [alert], page: 1, limit: 20, total: 1, totalPages: 1 });
+      return response(200, {
+        items: [{ ...alert, status: currentStatus, assignedTo }],
+        page: 1,
+        limit: 20,
+        total: 1,
+        totalPages: 1,
+      });
     }
     if (url === `/api/v1/alerts/${alert.id}`) {
       return response(200, {
-        alert: { ...alert, status: currentStatus, history },
+        alert: { ...alert, status: currentStatus, assignedTo, history, comments },
         event: {
           id: alert.eventId,
           observedAt: alert.createdAt,
@@ -71,28 +83,73 @@ function setup(role: 'analyst' | 'viewer', initialPath = '/alerts') {
       });
     }
     if (url === `/api/v1/alerts/${alert.id}/status` && init?.method === 'PATCH') {
-      const body = JSON.parse(String(init.body)) as { status: AlertStatus; comment?: string };
+      if (failStatus) return response(409, { error: failStatus });
+      const body = JSON.parse(String(init.body)) as { status: AlertStatus; comment?: string; justification?: string };
       history = [...history, {
+        action: 'status_changed',
         previousStatus: currentStatus,
         newStatus: body.status,
         changedBy: `user-${role}`,
         changedByName: role,
         changedAt: '2026-11-06T12:05:00.000Z',
         ...(body.comment ? { comment: body.comment } : {}),
+        ...(body.justification ? { justification: body.justification } : {}),
       }];
       currentStatus = body.status;
+      return response(200, { alert: { ...alert, status: currentStatus } });
+    }
+    if (url === `/api/v1/alerts/${alert.id}/assignment` && init?.method === 'PATCH') {
+      const body = JSON.parse(String(init.body)) as { analystId: string | null };
+      assignedTo = body.analystId;
+      return response(200, { alert: { ...alert, status: currentStatus, assignedTo } });
+    }
+    if (url === `/api/v1/alerts/${alert.id}/comments` && init?.method === 'POST') {
+      const body = JSON.parse(String(init.body)) as { text: string };
+      const comment = {
+        id: `comment-${comments.length + 1}`,
+        alertId: alert.id,
+        text: body.text,
+        authorId: `user-${role}`,
+        authorName: role,
+        createdAt: '2026-11-06T12:06:00.000Z',
+      };
+      comments = [...comments, comment];
+      history = [...history, {
+        action: 'comment',
+        previousStatus: currentStatus,
+        newStatus: currentStatus,
+        changedBy: `user-${role}`,
+        changedByName: role,
+        changedAt: comment.createdAt,
+        comment: comment.text,
+      }];
+      return response(201, { alert: { ...alert, status: currentStatus, assignedTo } });
+    }
+    if (url === `/api/v1/alerts/${alert.id}/reopen` && init?.method === 'POST') {
+      history = [...history, {
+        action: 'reopened',
+        previousStatus: 'resolved',
+        newStatus: 'investigating',
+        changedBy: `user-${role}`,
+        changedByName: role,
+        changedAt: '2026-11-06T12:07:00.000Z',
+      }];
+      currentStatus = 'investigating';
       return response(200, { alert: { ...alert, status: currentStatus } });
     }
     return response(404, { error: { message: 'Not found' } });
   });
   vi.stubGlobal('fetch', fetchMock);
-  return fetchMock;
+  return {
+    fetchMock,
+    failStatus(error = { code: 'INVALID_TRANSITION', message: 'Cette transition est refusée.' }) { failStatus = error; },
+  };
 }
 
 describe('gestion des alertes', () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it('liste et montre les détails des alertes à un viewer en lecture seule', async () => {
+  it('liste les statuts à un viewer et lui refuse toutes les actions de modification', async () => {
     setup('viewer', '/');
     const user = userEvent.setup();
     render(<App />);
@@ -106,21 +163,32 @@ describe('gestion des alertes', () => {
     expect(await screen.findByRole('heading', { name: 'Signal d’anomalie réseau' })).toBeInTheDocument();
     expect(screen.getByText('192.0.2.10:4444')).toBeInTheDocument();
     expect(screen.getByText('Score (pas une probabilité)')).toBeInTheDocument();
+    expect(screen.getByText('Ouverte')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Historique des changements' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Actions analyste' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Ajouter un commentaire' })).not.toBeInTheDocument();
   });
 
-  it('permet à un analyste de modifier le statut avec un commentaire', async () => {
-    const fetchMock = setup('analyst', `/alerts/${alert.id}`);
+  it.each(['admin', 'analyst'] as const)('affiche les actions de gestion au rôle %s', async (role) => {
+    setup(role, `/alerts/${alert.id}`);
+    render(<App />);
+
+    expect(await screen.findByRole('heading', { name: 'Actions analyste' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Affecter l’alerte' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Ajouter un commentaire' })).toBeInTheDocument();
+  });
+
+  it('permet à un analyste de modifier le statut avec une note et affiche le succès', async () => {
+    const { fetchMock } = setup('analyst', `/alerts/${alert.id}`);
     const user = userEvent.setup();
     render(<App />);
 
     await screen.findByRole('heading', { name: 'Signal d’anomalie réseau' });
-    await user.type(screen.getByLabelText('Commentaire (facultatif)'), 'Vérification en cours');
+    await user.type(screen.getByLabelText('Note de statut (facultative)'), 'Vérification en cours');
     await user.selectOptions(screen.getByLabelText('Statut'), 'investigating');
     await user.click(screen.getByRole('button', { name: 'Mettre à jour le statut' }));
 
-    expect(await screen.findByText('Vérification en cours')).toBeInTheDocument();
+    expect(await screen.findByText('Le statut de l’alerte a été mis à jour.')).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith(
       `/api/v1/alerts/${alert.id}/status`,
       expect.objectContaining({
@@ -128,5 +196,81 @@ describe('gestion des alertes', () => {
         body: JSON.stringify({ status: 'investigating', comment: 'Vérification en cours' }),
       }),
     );
+  });
+
+  it('permet d’ajouter un commentaire et d’affecter un analyste', async () => {
+    const { fetchMock } = setup('analyst', `/alerts/${alert.id}`);
+    const user = userEvent.setup();
+    render(<App />);
+
+    await screen.findByRole('heading', { name: 'Signal d’anomalie réseau' });
+    await user.type(screen.getByLabelText('Commentaire d’investigation'), 'Vérifier le flux.');
+    await user.click(screen.getByRole('button', { name: 'Ajouter un commentaire' }));
+    expect(await screen.findByText('Vérifier le flux.')).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText('Affectation'), 'analyst-id');
+    await user.click(screen.getByRole('button', { name: 'Affecter l’alerte' }));
+    expect(await screen.findByText('L’affectation de l’alerte a été mise à jour.')).toBeInTheDocument();
+    expect(screen.getByText('SOC Analyst')).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith(
+      `/api/v1/alerts/${alert.id}/assignment`,
+      expect.objectContaining({
+        method: 'PATCH',
+        body: JSON.stringify({ analystId: 'analyst-id' }),
+      }),
+    );
+  });
+
+  it.each(['admin', 'analyst'] as const)('masque le formulaire de commentaire sur une alerte résolue pour le rôle %s', async (role) => {
+    setup(role, `/alerts/${alert.id}`, 'resolved');
+    render(<App />);
+
+    expect(await screen.findByRole('heading', { name: 'Actions analyste' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Commentaire d’investigation')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Ajouter un commentaire' })).not.toBeInTheDocument();
+    expect(screen.getByText(/Les commentaires sont désactivés sur une alerte résolue/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Rouvrir l’alerte' })).toBeInTheDocument();
+  });
+
+  it('demande confirmation avant la réouverture d’une alerte résolue', async () => {
+    setup('admin', `/alerts/${alert.id}`, 'resolved');
+    const confirm = vi.fn(() => true);
+    vi.stubGlobal('confirm', confirm);
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(await screen.findByRole('button', { name: 'Rouvrir l’alerte' }));
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(await screen.findByText('L’alerte a été rouverte et replacée en investigation.')).toBeInTheDocument();
+    expect(screen.getAllByText('En investigation').length).toBeGreaterThan(0);
+    expect(screen.getByRole('button', { name: 'Ajouter un commentaire' })).toBeInTheDocument();
+  });
+
+  it('affiche les erreurs du serveur lors d’un changement de statut', async () => {
+    const harness = setup('analyst', `/alerts/${alert.id}`);
+    harness.failStatus();
+    const user = userEvent.setup();
+    render(<App />);
+
+    await screen.findByRole('heading', { name: 'Signal d’anomalie réseau' });
+    await user.selectOptions(screen.getByLabelText('Statut'), 'investigating');
+    await user.click(screen.getByRole('button', { name: 'Mettre à jour le statut' }));
+    expect(await screen.findByText('Cette transition est refusée.')).toBeInTheDocument();
+  });
+
+  it('Mission 22B : affiche le message ALERT_RESOLVED quand l’alerte a été résolue entre-temps', async () => {
+    const harness = setup('analyst', `/alerts/${alert.id}`);
+    harness.failStatus({
+      code: 'ALERT_RESOLVED',
+      message: 'Cette alerte est résolue : rouvrez-la avant de la modifier ou de la commenter.',
+    });
+    const user = userEvent.setup();
+    render(<App />);
+
+    await screen.findByRole('heading', { name: 'Signal d’anomalie réseau' });
+    await user.selectOptions(screen.getByLabelText('Statut'), 'investigating');
+    await user.click(screen.getByRole('button', { name: 'Mettre à jour le statut' }));
+    expect(await screen.findByText('Cette alerte est résolue : rouvrez-la avant de la modifier ou de la commenter.'))
+      .toBeInTheDocument();
   });
 });

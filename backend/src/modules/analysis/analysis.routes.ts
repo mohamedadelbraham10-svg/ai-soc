@@ -3,6 +3,7 @@ import { Router } from 'express';
 import type { UserStore } from '../../db/users.js';
 import { requireAuthentication, requireRole } from '../../middleware/auth.js';
 import type { EventsStore } from '../events/events.types.js';
+import type { ImportStatus } from '../imports/imports.types.js';
 import type { PredictionDto, PredictionsStore } from '../predictions/predictions.types.js';
 import type { AlertsStore } from '../alerts/alerts.types.js';
 import type { AnalysisReservationsStore, PublishedAnalysisResult } from './analysis-reservations.types.js';
@@ -13,6 +14,11 @@ import type { AnalysisPredictionClient } from './ml-api.client.js';
 const preprocessingVersion = 'ai-soc-flow-v1';
 const modelVersion = 'v1';
 
+/** Lecture de l'état d'un import (Mission 22). Absent : contrôle désactivé (montages de test historiques). */
+export type AnalysisImportLookup = {
+  findById(id: ObjectId): Promise<{ status: ImportStatus } | null>;
+};
+
 export function createAnalysisRouter(
   users: UserStore,
   events: EventsStore,
@@ -20,6 +26,7 @@ export function createAnalysisRouter(
   analysisReservations: AnalysisReservationsStore,
   predictionClient: AnalysisPredictionClient = new MlApiClient(),
   alerts?: AlertsStore,
+  imports?: AnalysisImportLookup,
 ) {
   const router = Router();
 
@@ -49,6 +56,22 @@ export function createAnalysisRouter(
             error: { code: 'EVENT_NOT_ANALYZABLE', message: 'Seuls les flux réseau peuvent être analysés.' },
           });
           return;
+        }
+
+        // Un import en cours ou en échec peut encore voir ses événements supprimés (failAndCleanup) :
+        // analyser l'un d'eux laisserait une prédiction et une alerte orphelines. Un événement sans
+        // document d'import (données historiques) reste analysable.
+        if (imports) {
+          const importDocument = await imports.findById(new ObjectId(event.importId));
+          if (importDocument && (importDocument.status === 'processing' || importDocument.status === 'failed')) {
+            res.status(409).json({
+              error: {
+                code: 'IMPORT_NOT_COMPLETED',
+                message: 'L’import de cet événement est en cours ou a échoué : l’événement ne peut pas être analysé.',
+              },
+            });
+            return;
+          }
         }
 
         const currentUser = res.locals.currentUser;
@@ -84,6 +107,13 @@ export function createAnalysisRouter(
             }
           }
           await respondWithPrediction(existing, currentUser.displayName, 200);
+          return;
+        }
+
+        // Une prédiction supprimée ne doit jamais être recréée à partir d’une ancienne
+        // réservation terminée, ni déclencher une nouvelle inférence ML.
+        if (await predictions.hasDeletedForEvent(eventId)) {
+          sendPredictionDeleted();
           return;
         }
 
@@ -205,7 +235,7 @@ export function createAnalysisRouter(
             return;
           }
 
-          let stored: Awaited<ReturnType<PredictionsStore['createIdempotently']>>;
+          let stored: MaterializedPrediction;
           try {
             stored = await materializePublishedResult(publishedResult);
           } catch (error) {
@@ -234,14 +264,26 @@ export function createAnalysisRouter(
         });
       }
 
+      function sendPredictionDeleted(): void {
+        res.status(409).json({
+          error: {
+            code: 'PREDICTION_DELETED',
+            message: 'La prédiction de cet événement a été supprimée. Elle ne sera pas recréée et aucune nouvelle analyse n’est lancée.',
+          },
+        });
+      }
+
       async function materializePublishedResult(
         publishedResult: PublishedAnalysisResult,
-      ): Promise<Awaited<ReturnType<PredictionsStore['createIdempotently']>>> {
-        const stored = await predictions.createIdempotently(publishedResult);
-        if (!matchesPublishedResult(stored.prediction, publishedResult)) {
+      ): Promise<MaterializedPrediction> {
+        // La garantie atomique vient de l'index unique partiel predictions.idempotencyEventId :
+        // une prédiction supprimée conserve ce champ et bloque toute recréation.
+        const outcome = await predictions.createIdempotently(publishedResult);
+        if (outcome.status === 'deleted') throw new DeletedPredictionError();
+        if (!matchesPublishedResult(outcome.prediction, publishedResult)) {
           throw new PublishedPredictionMismatchError();
         }
-        return stored;
+        return { prediction: outcome.prediction, created: outcome.status === 'created' };
       }
 
       async function reportMaterializationFailure(
@@ -250,6 +292,20 @@ export function createAnalysisRouter(
         leaseToken?: string,
         generation?: number,
       ): Promise<void> {
+        if (error instanceof DeletedPredictionError) {
+          if (leaseToken && generation !== undefined) {
+            // Une erreur levée par fail() se propage (HTTP 500) : elle n'est pas masquée.
+            const released = await analysisReservations.fail(eventId, leaseToken, generation);
+            if (!released) {
+              // Le bail a expiré ou a été repris : la réservation n'est plus sous notre contrôle.
+              console.error(`Réservation non libérée après une prédiction supprimée pour l’événement ${eventId.toHexString()}.`);
+              sendInProgress();
+              return;
+            }
+          }
+          sendPredictionDeleted();
+          return;
+        }
         if (leaseToken && generation !== undefined) {
           await analysisReservations.fail(eventId, leaseToken, generation);
         }
@@ -323,6 +379,15 @@ export function createAnalysisRouter(
   );
 
   return router;
+}
+
+type MaterializedPrediction = { prediction: PredictionDto; created: boolean };
+
+class DeletedPredictionError extends Error {
+  constructor() {
+    super('La prédiction de cet événement a été supprimée et ne sera pas recréée.');
+    this.name = 'DeletedPredictionError';
+  }
 }
 
 class PublishedPredictionMismatchError extends Error {

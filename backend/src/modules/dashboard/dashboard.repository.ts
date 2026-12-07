@@ -77,10 +77,14 @@ export class DashboardRepository implements DashboardSummaryStore {
     ] = await Promise.all([
       this.events.countDocuments(),
       this.predictions.aggregate<{ totalAnalyzedFlows: number } & Document>([
+        { $match: { deletedAt: { $exists: false } } },
         { $group: { _id: '$eventId' } },
         { $count: 'totalAnalyzedFlows' },
       ]).next(),
       this.predictions.aggregate<PredictionCounts & Document>([
+        {
+          $match: { deletedAt: { $exists: false } },
+        },
         {
           $group: {
             _id: null,
@@ -91,7 +95,7 @@ export class DashboardRepository implements DashboardSummaryStore {
         },
       ]).next(),
       this.predictions.aggregate<TrendRow & Document>([
-        { $match: { createdAt: { $gte: start, $lt: end } } },
+        { $match: { deletedAt: { $exists: false }, createdAt: { $gte: start, $lt: end } } },
         {
           $group: {
             _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt', timezone: 'UTC' } },
@@ -107,6 +111,7 @@ export class DashboardRepository implements DashboardSummaryStore {
         { $sort: { count: -1, _id: 1 } },
       ]).toArray(),
       this.predictions.aggregate<RecentAnalysisDocument & Document>([
+        { $match: { deletedAt: { $exists: false } } },
         { $sort: { createdAt: -1, _id: -1 } },
         { $limit: 8 },
         {

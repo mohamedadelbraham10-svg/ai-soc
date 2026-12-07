@@ -1,5 +1,5 @@
 import { ObjectId, type Db, type Document } from 'mongodb';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DashboardRepository } from '../src/modules/dashboard/dashboard.repository.js';
 
 function cursor<T>(values: T[]) {
@@ -9,11 +9,17 @@ function cursor<T>(values: T[]) {
   };
 }
 
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 describe('DashboardRepository', () => {
   it('agrège uniquement les données MongoDB et joint les détails des analyses récentes', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-01T12:00:00.000Z'));
     const eventId = new ObjectId();
     const predictionId = new ObjectId();
-    const createdAt = new Date('2026-11-06T12:00:00.000Z');
+    const createdAt = new Date('2026-11-25T12:00:00.000Z');
     const eventCollection = {
       countDocuments: vi.fn(async (filter?: Document) => filter?.kind === 'network_flow' ? 18 : 20),
       aggregate: vi.fn(() => cursor([
@@ -40,7 +46,7 @@ describe('DashboardRepository', () => {
           return cursor([{ totalAnalyzedFlows: 2 }]);
         }
         if (pipeline.some((stage) => JSON.stringify(stage).includes('$dateToString'))) {
-          return cursor([{ _id: '2026-11-06', anomalies: 1, normalPredictions: 2 }]);
+          return cursor([{ _id: '2026-11-25', anomalies: 1, normalPredictions: 2 }]);
         }
         return cursor([{
           _id: null,
@@ -73,6 +79,7 @@ describe('DashboardRepository', () => {
     } as unknown as Db;
 
     const summary = await new DashboardRepository(db).getSummary();
+    vi.useRealTimers();
 
     expect(summary.totalEvents).toBe(20);
     expect(summary.totalAnalyzedFlows).toBe(2);
@@ -80,10 +87,10 @@ describe('DashboardRepository', () => {
     expect(summary.anomalySignals).toBe(1);
     expect(summary.normalPredictions).toBe(2);
     expect(summary.anomalyTrend).toHaveLength(14);
-    expect(summary.anomalyTrend.find((point) => point.date !== '2026-11-06'))
+    expect(summary.anomalyTrend.find((point) => point.date !== '2026-11-25'))
       .toMatchObject({ anomalies: 0, normalPredictions: 0 });
-    expect(summary.anomalyTrend.find((point) => point.date === '2026-11-06'))
-      .toEqual({ date: '2026-11-06', anomalies: 1, normalPredictions: 2 });
+    expect(summary.anomalyTrend.find((point) => point.date === '2026-11-25'))
+      .toEqual({ date: '2026-11-25', anomalies: 1, normalPredictions: 2 });
     expect(summary.protocolDistribution).toEqual([
       { protocol: 'tcp', count: 12 },
       { protocol: 'unknown', count: 6 },

@@ -260,7 +260,7 @@ export default function EventsPage() {
                       <td className="px-3 py-3">{formatEndpoint(item.destination)}</td>
                       <td className="px-3 py-3">{item.protocol?.toUpperCase() ?? '—'}</td>
                       <td className="px-3 py-3">{item.event?.severity ?? (item.flow ? `${item.flow.bytes ?? '—'} octets` : '—')}</td>
-                      <td className="px-3 py-3"><button className="text-cyan-300 underline underline-offset-4" onClick={() => setSelectedId(item.id)} type="button">Consulter</button></td>
+                      <td className="px-3 py-3"><Link className="text-cyan-300 underline underline-offset-4" to={`/events/${encodeURIComponent(item.id)}`}>Consulter</Link></td>
                     </tr>
                   ))}
                 </tbody>

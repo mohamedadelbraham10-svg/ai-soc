@@ -77,11 +77,11 @@ describe('page Événements', () => {
 
     expect(await screen.findByRole('heading', { name: 'Événements' })).toBeInTheDocument();
     expect(await screen.findByText('192.0.2.10:50123')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Consulter' }));
-    expect(await screen.findByRole('heading', { name: 'Détail de l’événement' })).toBeInTheDocument();
+    await user.click(screen.getByRole('link', { name: 'Consulter' }));
+    expect(await screen.findByRole('heading', { name: "Détail de l'événement" })).toBeInTheDocument();
     expect(await screen.findByText(networkEvent.importId)).toBeInTheDocument();
     expect(Boolean(screen.queryByRole('button', { name: 'Analyser' }))).toBe(role !== 'viewer');
-    expect(screen.getByRole('link', { name: 'Voir toutes les prédictions de cet événement' })).toHaveAttribute('href', `/predictions?eventId=${networkEvent.id}`);
+    expect(screen.getByRole('link', { name: 'Retour à la liste' })).toBeInTheDocument();
   });
 
   it('affiche le résultat après analyse et poste uniquement l’identifiant de l’événement', async () => {
@@ -90,7 +90,7 @@ describe('page Événements', () => {
     render(<App />);
     await user.click(await screen.findByRole('link', { name: 'Consulter les événements' }));
     await screen.findByText('192.0.2.10:50123');
-    await user.click(screen.getByRole('button', { name: 'Consulter' }));
+    await user.click(screen.getByRole('link', { name: 'Consulter' }));
     await user.click(await screen.findByRole('button', { name: 'Analyser' }));
 
     expect(await screen.findByText('Signal d’anomalie')).toBeInTheDocument();
@@ -108,7 +108,7 @@ describe('page Événements', () => {
     render(<App />);
     await user.click(await screen.findByRole('link', { name: 'Consulter les événements' }));
     await screen.findByText('192.0.2.10:50123');
-    await user.click(screen.getByRole('button', { name: 'Consulter' }));
+    await user.click(screen.getByRole('link', { name: 'Consulter' }));
 
     expect(await screen.findByText('Dernière analyse')).toBeInTheDocument();
     expect(screen.getByText('Signal d’anomalie')).toBeInTheDocument();

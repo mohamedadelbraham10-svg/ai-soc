@@ -22,10 +22,16 @@ export const alertIdParamSchema = z.object({ alertId: objectIdSchema }).strict()
 
 export const updateAlertStatusSchema = z.object({
   status: z.enum(alertStatuses),
-  comment: z.string().trim().max(1000).optional(),
+  comment: z.string().trim().max(2000).optional(),
+  justification: z.string().trim().max(2000).optional(),
 }).strict();
 
 export const assignAlertSchema = z.object({
   analystId: objectIdSchema.nullable(),
-  comment: z.string().trim().max(1000).optional(),
 }).strict();
+
+export const addAlertCommentSchema = z.object({
+  text: z.string().trim().min(1).max(2000),
+}).strict();
+
+export const reopenAlertSchema = z.object({}).strict();

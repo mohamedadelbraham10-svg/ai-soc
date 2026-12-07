@@ -12,6 +12,7 @@ import type { NormalizedNetworkEvent } from '../src/modules/imports/imports.type
 import { PredictionsRepository } from '../src/modules/predictions/predictions.repository.js';
 import { AlertsRepository } from '../src/modules/alerts/alerts.repository.js';
 import { AnalysisReservationsRepository } from '../src/modules/analysis/analysis-reservations.repository.js';
+import { createIsolatedMongoDatabase, type TemporaryMongoDatabase } from './helpers/mongodb-test-database.js';
 
 const mongoUri = process.env.AI_SOC_MONGODB_TEST_URI;
 const runE2E = process.env.AI_SOC_E2E === '1' && Boolean(mongoUri);
@@ -44,7 +45,7 @@ testSuite('E2E réel React/API/FastAPI/MongoDB', () => {
   let admin: UserDocument;
   let viewer: UserDocument;
   let originalEvent: NormalizedNetworkEvent;
-  const databaseName = `ai_soc_analysis_e2e_${process.pid}_${Date.now()}`;
+  let temporaryDatabase: TemporaryMongoDatabase | undefined;
 
   beforeAll(async () => {
     const health = await fetch('http://127.0.0.1:8000/health');
@@ -54,7 +55,9 @@ testSuite('E2E réel React/API/FastAPI/MongoDB', () => {
 
     client = new MongoClient(mongoUri!);
     await client.connect();
-    db = client.db(databaseName);
+    // Base isolée ai_soc_m21b_e2e_t_<uuid> : URI locale obligatoire, suppression après preuve de propriété.
+    temporaryDatabase = await createIsolatedMongoDatabase(client, mongoUri!, 'e2e');
+    db = temporaryDatabase.db;
     const hash = await hashPassword(password);
     const users = new UserRepository(db);
     await users.ensureIndexes();
@@ -64,7 +67,7 @@ testSuite('E2E réel React/API/FastAPI/MongoDB', () => {
     await db.collection<NormalizedNetworkEvent>('network_events').insertOne(originalEvent);
 
     const config: AppConfig = {
-      nodeEnv: 'test', port: 3000, mongoUri: mongoUri!, mongoDb: databaseName, frontendOrigin,
+      nodeEnv: 'test', port: 3000, mongoUri: mongoUri!, mongoDb: temporaryDatabase.databaseName, frontendOrigin,
       sessionSecret: 'test-session-secret-that-is-long-enough-to-sign',
       sessionStoreHmacKey: 'test-session-hmac-key-that-is-long-enough', isProduction: false,
     };
@@ -89,8 +92,10 @@ testSuite('E2E réel React/API/FastAPI/MongoDB', () => {
   }, 60_000);
 
   afterAll(async () => {
-    if (client) {
-      await db?.dropDatabase();
+    if (!client) return;
+    try {
+      await temporaryDatabase?.cleanup();
+    } finally {
       await client.close();
     }
   });
@@ -162,4 +167,83 @@ testSuite('E2E réel React/API/FastAPI/MongoDB', () => {
     expect(missing.body.error.code).toBe('EVENT_NOT_FOUND');
     expect(await db.collection('predictions').countDocuments()).toBe(1);
   });
+
+  it('enchaîne un import synthétique, la prédiction, l’alerte, son statut et l’historique', async () => {
+    const agent = request.agent(app);
+    await agent.post('/api/v1/auth/login').set(csrfHeaders)
+      .send({ email: admin.emailNormalized, password })
+      .expect(200);
+
+    const csv = [
+      'timestamp,source_ip,destination_ip,source_port,destination_port,protocol,bytes,packets,duration_ms',
+      '2026-12-01T12:00:00Z,192.0.2.10,198.51.100.20,443,52341,tcp,12500,80,1500',
+    ].join('\n');
+
+    const imported = await agent
+      .post('/api/v1/imports?logicalName=mission10-synthetic&format=csv&profile=network-flow-v1')
+      .set(csrfHeaders)
+      .attach('file', Buffer.from(csv), { filename: 'mission10-synthetic.csv' })
+      .expect(201);
+
+    expect(imported.body.import).toMatchObject({
+      logicalName: 'mission10-synthetic',
+      status: 'completed',
+      recordCount: 1,
+      acceptedCount: 1,
+      rejectedCount: 0,
+    });
+
+    const event = await db.collection<NormalizedNetworkEvent>('network_events').findOne({
+      importId: new ObjectId(imported.body.import.id),
+    });
+    expect(event).toBeDefined();
+
+    const created = await agent.post('/api/v1/analysis').set(csrfHeaders)
+      .send({ eventId: event!._id.toHexString() })
+      .expect(201);
+    expect(created.body.prediction.result).toMatchObject({
+      anomaly: expect.any(Boolean),
+      score: expect.any(Number),
+      threshold: expect.any(Number),
+    });
+    expect(created.body.prediction.model).toBe('isolation-forest-v1');
+    expect(created.body.prediction.preprocessingVersion).toBe('ai-soc-flow-v1');
+
+    const retried = await agent.post('/api/v1/analysis').set(csrfHeaders)
+      .send({ eventId: event!._id.toHexString() })
+      .expect(200);
+    expect(retried.body.prediction.id).toBe(created.body.prediction.id);
+
+    const persisted = await db.collection('predictions').findOne({
+      eventId: event!._id,
+    });
+    expect(persisted).not.toBeNull();
+
+    if (created.body.prediction.result.anomaly) {
+      const alerts = await agent.get('/api/v1/alerts').set(csrfHeaders).expect(200);
+      const alert = alerts.body.items.find((item: { eventId: string }) =>
+        item.eventId === event!._id.toHexString()
+      );
+      expect(alert).toBeDefined();
+
+      const updated = await agent
+        .patch(`/api/v1/alerts/${alert.id}/status`)
+        .set(csrfHeaders)
+        .send({ status: 'investigating', comment: 'Mission 10 - vérification synthétique' })
+        .expect(200);
+      expect(updated.body.alert.status).toBe('investigating');
+
+      const history = await agent
+        .get(`/api/v1/alerts/${alert.id}/history`)
+        .set(csrfHeaders)
+        .expect(200);
+      expect(history.body.history).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          previousStatus: 'open',
+          newStatus: 'investigating',
+          comment: 'Mission 10 - vérification synthétique',
+        }),
+      ]));
+    }
+  }, 30_000);
 });

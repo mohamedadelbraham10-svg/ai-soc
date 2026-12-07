@@ -43,3 +43,10 @@ export async function createPrediction(eventId: string): Promise<PredictionRecor
   });
   return response.prediction;
 }
+
+export async function deletePrediction(predictionId: string): Promise<void> {
+  await apiRequest<{ prediction: PredictionRecord; deleted: true }>(
+    `/predictions/${encodeURIComponent(predictionId)}`,
+    { method: 'DELETE' },
+  );
+}

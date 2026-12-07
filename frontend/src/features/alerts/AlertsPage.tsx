@@ -3,10 +3,13 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ApiError } from '../../lib/api';
 import { useAuth } from '../../App';
 import {
+  addAlertComment,
   assignAlert,
+  type AlertCommentRecord,
   fetchAlert,
   fetchAlertAssignees,
   fetchAlerts,
+  reopenAlert,
   updateAlertStatus,
   type AlertAssignee,
   type AlertEvent,
@@ -205,16 +208,18 @@ function AlertListPage() {
 function AlertDetailPage({ alertId }: { alertId: string }) {
   const { user } = useAuth();
   const navigate = useNavigate();
-  const [alert, setAlert] = useState<(AlertRecord & { history: AlertHistoryRecord[] }) | null>(null);
+  const [alert, setAlert] = useState<(AlertRecord & { history: AlertHistoryRecord[]; comments: AlertCommentRecord[] }) | null>(null);
   const [event, setEvent] = useState<AlertEvent | null>(null);
   const [prediction, setPrediction] = useState<AlertPrediction | null>(null);
   const [assignees, setAssignees] = useState<AlertAssignee[]>([]);
   const [selectedStatus, setSelectedStatus] = useState<AlertStatus>('open');
   const [selectedAnalyst, setSelectedAnalyst] = useState('');
+  const [statusNote, setStatusNote] = useState('');
   const [comment, setComment] = useState('');
   const [loadedAlertId, setLoadedAlertId] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
   const canEdit = user?.role === 'admin' || user?.role === 'analyst';
   const loading = loadedAlertId !== alertId;
 
@@ -253,11 +258,20 @@ function AlertDetailPage({ alertId }: { alertId: string }) {
 
   async function saveStatus() {
     if (!alert) return;
+    const justification = alert.status === 'open' && selectedStatus === 'resolved' ? statusNote.trim() : '';
+    if (alert.status === 'open' && selectedStatus === 'resolved' && !justification) {
+      setError('Une justification est obligatoire pour résoudre directement une alerte ouverte.');
+      return;
+    }
     setSaving(true);
     setError('');
+    setSuccess('');
     try {
-      await updateAlertStatus(alert.id, selectedStatus, comment);
-      setComment('');
+      await updateAlertStatus(alert.id, selectedStatus, justification
+        ? { justification }
+        : statusNote.trim() ? { comment: statusNote.trim() } : {});
+      setStatusNote('');
+      setSuccess('Le statut de l’alerte a été mis à jour.');
       await load();
     } catch (requestError) {
       setError(errorMessage(requestError));
@@ -270,9 +284,46 @@ function AlertDetailPage({ alertId }: { alertId: string }) {
     if (!alert) return;
     setSaving(true);
     setError('');
+    setSuccess('');
     try {
-      await assignAlert(alert.id, selectedAnalyst || null, comment);
+      await assignAlert(alert.id, selectedAnalyst || null);
+      setSuccess('L’affectation de l’alerte a été mise à jour.');
+      await load();
+    } catch (requestError) {
+      setError(errorMessage(requestError));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function saveComment() {
+    if (!alert || !comment.trim()) {
+      setError('Le commentaire ne peut pas être vide.');
+      return;
+    }
+    setSaving(true);
+    setError('');
+    setSuccess('');
+    try {
+      await addAlertComment(alert.id, comment.trim());
       setComment('');
+      setSuccess('Le commentaire a été ajouté à l’alerte.');
+      await load();
+    } catch (requestError) {
+      setError(errorMessage(requestError));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function confirmReopen() {
+    if (!alert || !window.confirm('Rouvrir cette alerte et la replacer en investigation ?')) return;
+    setSaving(true);
+    setError('');
+    setSuccess('');
+    try {
+      await reopenAlert(alert.id);
+      setSuccess('L’alerte a été rouverte et replacée en investigation.');
       await load();
     } catch (requestError) {
       setError(errorMessage(requestError));
@@ -289,6 +340,10 @@ function AlertDetailPage({ alertId }: { alertId: string }) {
     </main>;
   }
   const assigneeName = assignees.find((item) => item.id === alert.assignedTo)?.displayName ?? 'Non affectée';
+  const statusOptions: AlertStatus[] = alert.status === 'open'
+    ? ['open', 'investigating', 'resolved']
+    : alert.status === 'investigating' ? ['investigating', 'open', 'resolved'] : ['resolved'];
+  const needsJustification = alert.status === 'open' && selectedStatus === 'resolved';
 
   return (
     <main className="min-h-screen bg-slate-950 px-4 py-8 text-slate-100 sm:px-6">
@@ -305,6 +360,7 @@ function AlertDetailPage({ alertId }: { alertId: string }) {
           </span>
         </header>
         {error && <p className="mt-4 text-sm text-rose-300" role="alert">{error}</p>}
+        {success && <p className="mt-4 text-sm text-emerald-300" role="status">{success}</p>}
         <p className={`${panelClass} mt-5 text-sm leading-6 text-slate-300`}>{alert.description}</p>
 
         <div className="mt-5 grid gap-5 lg:grid-cols-2">
@@ -331,6 +387,7 @@ function AlertDetailPage({ alertId }: { alertId: string }) {
               <Detail label="Modèle">{prediction ? `${prediction.model} · ${prediction.modelVersion}` : 'Non enregistré'}</Detail>
               <Detail label="Statut">{statusLabels[alert.status]}</Detail>
               <Detail label="Analyste responsable">{assigneeName}</Detail>
+              <Detail label="Affectée le">{alert.assignedAt ? formatDate(alert.assignedAt) : 'Non affectée'}</Detail>
               <Detail label="Dernière modification">{formatDate(alert.updatedAt)}</Detail>
             </dl>
           </section>
@@ -339,19 +396,25 @@ function AlertDetailPage({ alertId }: { alertId: string }) {
         {canEdit && (
           <section aria-labelledby="alert-actions-heading" className={`${panelClass} mt-5`}>
             <h2 className="font-semibold" id="alert-actions-heading">Actions analyste</h2>
-            <label className="mt-4 block text-sm text-slate-300">Commentaire (facultatif)
-              <textarea className={`${inputClass} min-h-20`} maxLength={1000} onChange={(input) => setComment(input.target.value)} value={comment} />
-            </label>
             <div className="mt-4 grid gap-4 sm:grid-cols-2">
               <div>
                 <label className="block text-sm text-slate-300">Statut
-                  <select className={inputClass} onChange={(input) => setSelectedStatus(input.target.value as AlertStatus)} value={selectedStatus}>
-                    {Object.entries(statusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                  <select className={inputClass} disabled={alert.status === 'resolved'} onChange={(input) => setSelectedStatus(input.target.value as AlertStatus)} value={selectedStatus}>
+                    {statusOptions.map((value) => <option key={value} value={value}>{statusLabels[value]}</option>)}
                   </select>
                 </label>
-                <button className="mt-3 rounded-lg bg-cyan-400 px-4 py-2 text-sm font-semibold text-slate-950 disabled:opacity-50" disabled={saving || selectedStatus === alert.status} onClick={saveStatus} type="button">
+                <label className="mt-3 block text-sm text-slate-300">
+                  {needsJustification ? 'Justification (obligatoire pour résoudre)' : 'Note de statut (facultative)'}
+                  <textarea className={`${inputClass} min-h-20`} maxLength={2000} onChange={(input) => setStatusNote(input.target.value)} value={statusNote} />
+                </label>
+                <button className="mt-3 rounded-lg bg-cyan-400 px-4 py-2 text-sm font-semibold text-slate-950 disabled:opacity-50" disabled={saving || selectedStatus === alert.status || (needsJustification && !statusNote.trim())} onClick={saveStatus} type="button">
                   Mettre à jour le statut
                 </button>
+                {alert.status === 'resolved' && (
+                  <button className="ml-3 mt-3 rounded-lg border border-amber-500 px-4 py-2 text-sm font-semibold text-amber-200 disabled:opacity-50" disabled={saving} onClick={confirmReopen} type="button">
+                    Rouvrir l’alerte
+                  </button>
+                )}
               </div>
               <div>
                 <label className="block text-sm text-slate-300">Affectation
@@ -361,26 +424,58 @@ function AlertDetailPage({ alertId }: { alertId: string }) {
                   </select>
                 </label>
                 <button className="mt-3 rounded-lg border border-slate-600 px-4 py-2 text-sm font-semibold text-slate-100 disabled:opacity-50" disabled={saving || selectedAnalyst === (alert.assignedTo ?? '')} onClick={saveAssignment} type="button">
-                  Affecter l’alerte
+                  {alert.assignedTo ? 'Réaffecter l’alerte' : 'Affecter l’alerte'}
                 </button>
               </div>
             </div>
+            {alert.status === 'resolved' ? (
+              <p className="mt-5 text-sm text-slate-400">
+                Les commentaires sont désactivés sur une alerte résolue. Rouvrez l’alerte pour ajouter un commentaire.
+              </p>
+            ) : (
+              <>
+                <label className="mt-5 block text-sm text-slate-300">Commentaire d’investigation
+                  <textarea className={`${inputClass} min-h-20`} maxLength={2000} onChange={(input) => setComment(input.target.value)} value={comment} />
+                </label>
+                <button className="mt-3 rounded-lg border border-slate-600 px-4 py-2 text-sm font-semibold text-slate-100 disabled:opacity-50" disabled={saving || !comment.trim()} onClick={saveComment} type="button">
+                  Ajouter un commentaire
+                </button>
+              </>
+            )}
           </section>
         )}
+
+        <section aria-labelledby="alert-comments-heading" className={`${panelClass} mt-5`}>
+          <h2 className="font-semibold" id="alert-comments-heading">Commentaires d’investigation</h2>
+          {alert.comments.length === 0
+            ? <p className="mt-3 text-sm text-slate-400">Aucun commentaire enregistré.</p>
+            : <ol className="mt-4 space-y-3">
+              {[...alert.comments].sort((a, b) => a.createdAt.localeCompare(b.createdAt)).map((item) => (
+                <li className="rounded-lg border border-slate-800 bg-slate-950/60 p-4 text-sm" key={item.id}>
+                  <p className="whitespace-pre-wrap text-slate-200">{item.text}</p>
+                  <p className="mt-2 text-xs text-slate-400">{formatDate(item.createdAt)} · {item.authorName}</p>
+                </li>
+              ))}
+            </ol>}
+        </section>
 
         <section aria-labelledby="alert-history-heading" className={`${panelClass} mt-5`}>
           <h2 className="font-semibold" id="alert-history-heading">Historique des changements</h2>
           {alert.history.length === 0
             ? <p className="mt-3 text-sm text-slate-400">Aucun changement enregistré.</p>
             : <ol className="mt-4 space-y-3">
-              {[...alert.history].reverse().map((entry, index) => (
+              {alert.history.map((entry, index) => (
                 <li className="rounded-lg border border-slate-800 bg-slate-950/60 p-4 text-sm" key={`${entry.changedAt}-${index}`}>
                   <p className="font-medium text-slate-200">
-                    {statusLabels[entry.previousStatus]} → {statusLabels[entry.newStatus]}
+                    {historyActionLabel(entry.action)}
+                    {entry.action === 'status_changed' || entry.action === 'reopened'
+                      ? ` · ${statusLabels[entry.previousStatus]} → ${statusLabels[entry.newStatus]}`
+                      : ''}
                     {entry.previousAssigneeId !== undefined && ` · Analyste: ${entry.previousAssigneeId ?? 'aucun'} → ${entry.newAssigneeId ?? 'aucun'}`}
                   </p>
                   <p className="mt-1 text-xs text-slate-400">{formatDate(entry.changedAt)} · {entry.changedByName} ({entry.changedBy})</p>
-                  {entry.comment && <p className="mt-2 whitespace-pre-wrap text-slate-300">{entry.comment}</p>}
+                  {entry.justification && <p className="mt-2 whitespace-pre-wrap text-slate-300">{entry.justification}</p>}
+                  {entry.comment && entry.action !== 'comment' && <p className="mt-2 whitespace-pre-wrap text-slate-300">{entry.comment}</p>}
                 </li>
               ))}
             </ol>}
@@ -389,6 +484,19 @@ function AlertDetailPage({ alertId }: { alertId: string }) {
       </div>
     </main>
   );
+}
+
+function historyActionLabel(action: AlertHistoryRecord['action']): string {
+  const labels: Record<AlertHistoryRecord['action'], string> = {
+    created: 'Alerte créée',
+    assigned: 'Alerte affectée',
+    reassigned: 'Alerte réaffectée',
+    unassigned: 'Affectation retirée',
+    status_changed: 'Statut modifié',
+    comment: 'Commentaire ajouté',
+    reopened: 'Alerte rouverte',
+  };
+  return labels[action];
 }
 
 function Detail({ label, children }: { label: string; children: ReactNode }) {

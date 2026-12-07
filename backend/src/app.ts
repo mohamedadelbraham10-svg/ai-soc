@@ -76,11 +76,12 @@ export function createApp({
   const analysisReservationStore = analysisReservations ?? new AnalysisReservationsRepository(db);
   const dashboardStore = dashboard ?? new DashboardRepository(db);
   const alertStore = alerts ?? new AlertsRepository(db);
+  const importStore = imports ?? new ImportsRepository(db);
   api.use('/health', createHealthRouter(db));
   api.use(requireSameOrigin(config.frontendOrigin));
   api.use('/auth', createAuthRouter({ users, isProduction: config.isProduction, loginLimit }));
   api.use('/admin', createAdminRouter(users));
-  api.use('/imports', createImportsRouter(imports ?? new ImportsRepository(db), users));
+  api.use('/imports', createImportsRouter(importStore, users));
   api.use('/events', createEventsRouter(eventStore, users));
   api.use('/analysis', createAnalysisRouter(
     users,
@@ -89,6 +90,7 @@ export function createApp({
     analysisReservationStore,
     analysisClient,
     alertStore,
+    importStore,
   ));
   api.use('/predictions', createPredictionsRouter(predictionStore, users));
   api.use('/dashboard', createDashboardRouter(dashboardStore, users));

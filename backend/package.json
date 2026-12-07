@@ -10,7 +10,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck:test": "tsc -p tsconfig.test.json",
-    "admin:create": "tsx src/scripts/create-admin.ts"
+    "admin:create": "tsx src/scripts/create-admin.ts",
+    "lint": "eslint src test"
   },
   "dependencies": {
     "argon2": "^0.44.0",
@@ -26,14 +27,17 @@
     "zod": "^4.0.0"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@types/busboy": "^1.5.4",
     "@types/express": "^5.0.3",
     "@types/express-session": "^1.18.2",
     "@types/node": "^24.3.0",
     "@types/supertest": "^6.0.3",
+    "eslint": "^10.16.0",
     "supertest": "^7.1.4",
     "tsx": "^4.20.0",
     "typescript": "^6.0.0",
+    "typescript-eslint": "^8.74.0",
     "vitest": "^4.1.0"
   }
 }

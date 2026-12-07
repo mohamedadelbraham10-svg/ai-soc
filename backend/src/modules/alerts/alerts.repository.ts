@@ -1,5 +1,6 @@
 import { ObjectId, type Collection, type Db, type Filter } from 'mongodb';
 import type {
+  AlertCommentDto,
   AlertAssignee,
   AlertDocument,
   AlertDto,
@@ -11,7 +12,7 @@ import type {
   AlertPriority,
   AlertsStore,
 } from './alerts.types.js';
-import { alertPriorities, alertStatuses } from './alerts.types.js';
+import { AlertWorkflowError as WorkflowError } from './alerts.types.js';
 import { getAlertPriority } from './alerts.priority.js';
 
 type UserRecord = {
@@ -58,6 +59,7 @@ export class AlertsRepository implements AlertsStore {
       changedByName: input.triggeredByName,
       changedAt: now,
       comment: 'Alerte créée automatiquement à partir d’un signal d’anomalie.',
+      action: 'created' as const,
     };
     const document: AlertDocument = {
       _id: new ObjectId(),
@@ -74,18 +76,36 @@ export class AlertsRepository implements AlertsStore {
       history: [initialHistory],
     };
 
+    // Une seule alerte par événement. L'upsert sur eventId avec $setOnInsert ne modifie
+    // jamais une alerte existante. L'atomicité entre requêtes concurrentes est garantie
+    // par l'index unique partiel alerts_eventId_unique, créé UNIQUEMENT par la migration
+    // M21B (jamais au démarrage). Sans cet index, deux upserts simultanés peuvent encore
+    // insérer deux alertes : voir docs/migrations/m21b-idempotency.md.
+    let duplicateKeyError: unknown;
     try {
       await this.alerts.updateOne(
-        { predictionId: input.id },
+        { eventId: input.eventId },
         { $setOnInsert: document },
         { upsert: true },
       );
     } catch (error) {
       if (!isDuplicateKeyError(error)) throw error;
+      const field = duplicateKeyField(error);
+      // Collision de concurrence attendue : relire l'alerte gagnante. Toute autre clé
+      // unique inattendue n'est pas masquée.
+      if (field !== undefined && field !== 'eventId' && field !== 'predictionId') throw error;
+      duplicateKeyError = error;
     }
 
-    const stored = await this.alerts.findOne({ predictionId: input.id });
-    if (!stored) throw new Error('Alerte non disponible après une création idempotente.');
+    const stored = await this.alerts.findOne(
+      { eventId: input.eventId },
+      { sort: { createdAt: 1, _id: 1 } },
+    );
+    if (!stored) {
+      // Collision sur predictionId sans alerte pour cet événement : incohérence de données.
+      if (duplicateKeyError) throw duplicateKeyError;
+      throw new Error('Alerte non disponible après une création idempotente.');
+    }
     return toAlertDto(stored);
   }
 
@@ -108,9 +128,13 @@ export class AlertsRepository implements AlertsStore {
     };
   }
 
-  async findById(id: ObjectId): Promise<(AlertDto & { history: AlertHistoryDto[] }) | null> {
+  async findById(id: ObjectId): Promise<(AlertDto & { history: AlertHistoryDto[]; comments: AlertCommentDto[] }) | null> {
     const document = await this.alerts.findOne({ _id: id });
-    return document ? { ...toAlertDto(document), history: document.history.map(toHistoryDto) } : null;
+    return document ? {
+      ...toAlertDto(document),
+      history: document.history.map(toHistoryDto),
+      comments: (document.comments ?? []).map(toCommentDto),
+    } : null;
   }
 
   async getStats(): Promise<AlertStats> {
@@ -142,25 +166,41 @@ export class AlertsRepository implements AlertsStore {
     changedBy: ObjectId;
     changedByName: string;
     comment?: string;
+    justification?: string;
   }): Promise<AlertDto | null> {
-    return this.updateWithHistory(input.id, (document, changedAt) => ({
-      $set: {
-        status: input.status,
-        updatedAt: changedAt,
-        ...(input.status === 'resolved' ? { resolvedAt: changedAt } : {}),
-      },
-      ...(input.status === 'resolved' ? {} : { $unset: { resolvedAt: '' } }),
-      $push: {
-        history: {
-          previousStatus: document.status,
-          newStatus: input.status,
-          changedBy: input.changedBy,
-          changedByName: input.changedByName,
-          changedAt,
-          ...(input.comment === undefined ? {} : { comment: input.comment }),
+    return this.updateWithHistory(input.id, (document, changedAt) => {
+      // Mission 22B : une alerte résolue ne se modifie plus (code dédié) ; seule la réouverture est possible.
+      if (document.status === 'resolved') throw new WorkflowError('ALERT_RESOLVED');
+      if (document.status === input.status) throw new WorkflowError('INVALID_TRANSITION');
+      if (document.status === 'open' && input.status === 'resolved' && !input.justification?.trim()) {
+        throw new WorkflowError('JUSTIFICATION_REQUIRED');
+      }
+      const allowed = document.status === 'open'
+        ? input.status === 'investigating' || input.status === 'resolved'
+        : input.status === 'open' || input.status === 'resolved';
+      if (!allowed) throw new WorkflowError('INVALID_TRANSITION');
+
+      return {
+        $set: {
+          status: input.status,
+          updatedAt: changedAt,
+          ...(input.status === 'resolved' ? { resolvedAt: changedAt } : {}),
         },
-      },
-    }));
+        ...(input.status === 'resolved' ? {} : { $unset: { resolvedAt: '' } }),
+        $push: {
+          history: {
+            action: 'status_changed',
+            previousStatus: document.status,
+            newStatus: input.status,
+            changedBy: input.changedBy,
+            changedByName: input.changedByName,
+            changedAt,
+            ...(input.comment === undefined ? {} : { comment: input.comment }),
+            ...(input.justification === undefined ? {} : { justification: input.justification }),
+          },
+        },
+      };
+    });
   }
 
   async assign(input: {
@@ -168,38 +208,116 @@ export class AlertsRepository implements AlertsStore {
     assignedTo: ObjectId | null;
     changedBy: ObjectId;
     changedByName: string;
-    comment?: string;
   }): Promise<AlertDto | null> {
-    return this.updateWithHistory(input.id, (document, changedAt) => ({
-      $set: { updatedAt: changedAt, ...(input.assignedTo ? { assignedTo: input.assignedTo } : {}) },
-      ...(input.assignedTo === null ? { $unset: { assignedTo: '' } } : {}),
-      $push: {
-        history: {
-          previousStatus: document.status,
-          newStatus: document.status,
-          changedBy: input.changedBy,
-          changedByName: input.changedByName,
-          changedAt,
-          previousAssigneeId: document.assignedTo ?? null,
-          newAssigneeId: input.assignedTo,
-          ...(input.comment === undefined ? {} : { comment: input.comment }),
+    if (input.assignedTo && !(await this.isAssignableAnalyst(input.assignedTo))) {
+      throw new WorkflowError('INVALID_ASSIGNEE');
+    }
+    return this.updateWithHistory(input.id, (document, changedAt) => {
+      if (document.status === 'resolved') throw new WorkflowError('ALERT_RESOLVED');
+      if (input.assignedTo === null && document.assignedTo === undefined) {
+        throw new WorkflowError('NO_CHANGE');
+      }
+      if (input.assignedTo?.equals(document.assignedTo)) {
+        throw new WorkflowError('NO_CHANGE');
+      }
+      return {
+        $set: {
+          updatedAt: changedAt,
+          ...(input.assignedTo ? {
+            assignedTo: input.assignedTo,
+            assignedBy: input.changedBy,
+            assignedAt: changedAt,
+          } : {}),
         },
-      },
-    }));
+        ...(input.assignedTo === null ? { $unset: { assignedTo: '', assignedBy: '', assignedAt: '' } } : {}),
+        $push: {
+          history: {
+            action: input.assignedTo === null
+              ? 'unassigned'
+              : document.assignedTo ? 'reassigned' : 'assigned',
+            previousStatus: document.status,
+            newStatus: document.status,
+            changedBy: input.changedBy,
+            changedByName: input.changedByName,
+            changedAt,
+            previousAssigneeId: document.assignedTo ?? null,
+            newAssigneeId: input.assignedTo,
+          },
+        },
+      };
+    });
+  }
+
+  async addComment(input: {
+    id: ObjectId;
+    text: string;
+    authorId: ObjectId;
+    authorName: string;
+  }): Promise<AlertDto | null> {
+    return this.updateWithHistory(input.id, (document, createdAt) => {
+      if (document.status === 'resolved') throw new WorkflowError('ALERT_RESOLVED');
+      const commentId = new ObjectId();
+      return {
+        $set: { updatedAt: createdAt },
+        $push: {
+          comments: {
+            _id: commentId,
+            alertId: input.id,
+            text: input.text,
+            authorId: input.authorId,
+            authorName: input.authorName,
+            createdAt,
+          },
+          history: {
+            action: 'comment',
+            previousStatus: document.status,
+            newStatus: document.status,
+            changedBy: input.authorId,
+            changedByName: input.authorName,
+            changedAt: createdAt,
+            comment: input.text,
+          },
+        },
+      };
+    });
+  }
+
+  async reopen(input: {
+    id: ObjectId;
+    changedBy: ObjectId;
+    changedByName: string;
+  }): Promise<AlertDto | null> {
+    return this.updateWithHistory(input.id, (document, changedAt) => {
+      if (document.status !== 'resolved') throw new WorkflowError('ALERT_NOT_RESOLVED');
+      return {
+        $set: { status: 'investigating', updatedAt: changedAt },
+        $unset: { resolvedAt: '' },
+        $push: {
+          history: {
+            action: 'reopened',
+            previousStatus: 'resolved',
+            newStatus: 'investigating',
+            changedBy: input.changedBy,
+            changedByName: input.changedByName,
+            changedAt,
+          },
+        },
+      };
+    });
   }
 
   async isAssignableAnalyst(id: ObjectId): Promise<boolean> {
     const user = await this.db.collection<UserRecord>('users').findOne({
       _id: id,
       active: true,
-      role: { $in: ['admin', 'analyst'] },
+      role: 'analyst',
     });
     return user !== null;
   }
 
   async listAssignees(): Promise<AlertAssignee[]> {
     const users = await this.db.collection<UserRecord>('users')
-      .find({ active: true, role: { $in: ['admin', 'analyst'] } })
+      .find({ active: true, role: 'analyst' })
       .project({ _id: 1, displayName: 1, role: 1 })
       .sort({ displayName: 1 })
       .toArray();
@@ -218,9 +336,10 @@ export class AlertsRepository implements AlertsStore {
       const current = await this.alerts.findOne({ _id: id });
       if (!current) return null;
       const changedAt = new Date();
+      const update = buildUpdate(current, changedAt);
       const result = await this.alerts.updateOne(
         { _id: id, updatedAt: current.updatedAt, history: current.history },
-        buildUpdate(current, changedAt),
+        update,
       );
       if (result.modifiedCount === 1) {
         const updated = await this.alerts.findOne({ _id: id });
@@ -272,6 +391,8 @@ function toAlertDto(document: AlertDocument): AlertDto {
     priority: document.priority,
     status: document.status,
     assignedTo: document.assignedTo?.toHexString() ?? null,
+    assignedBy: document.assignedBy?.toHexString() ?? null,
+    assignedAt: document.assignedAt?.toISOString() ?? null,
     createdAt: document.createdAt.toISOString(),
     updatedAt: document.updatedAt.toISOString(),
     resolvedAt: document.resolvedAt?.toISOString() ?? null,
@@ -280,12 +401,14 @@ function toAlertDto(document: AlertDocument): AlertDto {
 
 function toHistoryDto(entry: AlertDocument['history'][number]): AlertHistoryDto {
   return {
+    action: entry.action ?? inferHistoryAction(entry),
     previousStatus: entry.previousStatus,
     newStatus: entry.newStatus,
     changedBy: entry.changedBy.toHexString(),
     changedByName: entry.changedByName,
     changedAt: entry.changedAt.toISOString(),
     ...(entry.comment === undefined ? {} : { comment: entry.comment }),
+    ...(entry.justification === undefined ? {} : { justification: entry.justification }),
     ...(entry.previousAssigneeId === undefined ? {} : {
       previousAssigneeId: entry.previousAssigneeId?.toHexString() ?? null,
     }),
@@ -295,6 +418,34 @@ function toHistoryDto(entry: AlertDocument['history'][number]): AlertHistoryDto 
   };
 }
 
+function inferHistoryAction(entry: AlertDocument['history'][number]): AlertHistoryDto['action'] {
+  if (entry.previousAssigneeId !== undefined) {
+    if (entry.newAssigneeId === null) return 'unassigned';
+    return entry.previousAssigneeId === null ? 'assigned' : 'reassigned';
+  }
+  if (entry.previousStatus === 'open' && entry.newStatus === 'open') return 'created';
+  return 'status_changed';
+}
+
+function toCommentDto(comment: NonNullable<AlertDocument['comments']>[number]): AlertCommentDto {
+  return {
+    id: comment._id.toHexString(),
+    alertId: comment.alertId.toHexString(),
+    text: comment.text,
+    authorId: comment.authorId.toHexString(),
+    authorName: comment.authorName,
+    createdAt: comment.createdAt.toISOString(),
+  };
+}
+
 function isDuplicateKeyError(error: unknown): boolean {
   return typeof error === 'object' && error !== null && 'code' in error && error.code === 11000;
+}
+
+/** Premier champ de l'index unique en collision, si MongoDB le fournit (keyPattern). */
+function duplicateKeyField(error: unknown): string | undefined {
+  if (typeof error !== 'object' || error === null || !('keyPattern' in error)) return undefined;
+  const { keyPattern } = error as { keyPattern?: unknown };
+  if (typeof keyPattern !== 'object' || keyPattern === null) return undefined;
+  return Object.keys(keyPattern)[0];
 }

@@ -58,16 +58,25 @@ function makeHarness() {
     countAdmins: async () => 1,
   };
   const listCalls: Parameters<PredictionsStore['list']>[0][] = [];
+  let deleted = false;
   const predictions: PredictionsStore = {
     ensureIndexes: async () => undefined,
     create: async () => prediction,
     findLatestByEventId: async () => prediction,
-    createIdempotently: async () => ({ prediction, created: false }),
+    hasDeletedForEvent: async () => false,
+    createIdempotently: async () => ({ status: 'existing' as const, prediction }),
     list: async (options) => {
       listCalls.push(options);
-      return { items: [prediction], nextCursor: '2026-10-01T12:00:00.000Z~66f2a4b8c123456789012345' };
+      return deleted
+        ? { items: [], nextCursor: null }
+        : { items: [prediction], nextCursor: '2026-10-01T12:00:00.000Z~66f2a4b8c123456789012345' };
     },
-    findById: async (id) => id.equals(predictionId) ? prediction : null,
+    findById: async (id) => !deleted && id.equals(predictionId) ? prediction : null,
+    softDelete: async (id) => {
+      if (!id.equals(predictionId)) return null;
+      deleted = true;
+      return prediction;
+    },
   };
   const event: EventDto = {
     id: eventId.toHexString(), importId: importId.toHexString(), recordNumber: 1,
@@ -159,5 +168,49 @@ describe('GET /api/v1/predictions/:predictionId', () => {
     const invalid = await agent.get('/api/v1/predictions/not-an-object-id').expect(400);
     expect(invalid.body.error.code).toBe('INVALID_PREDICTION_ID');
     await request(app).get(`/api/v1/predictions/${prediction.id}`).expect(401);
+  });
+});
+
+describe('DELETE /api/v1/predictions/:predictionId', () => {
+  it('supprime logiquement une prédiction pour un admin', async () => {
+    const { app } = makeHarness();
+    const admin = await loginAs(app, 'admin');
+    const response = await admin.delete(`/api/v1/predictions/${prediction.id}`)
+      .set(csrfHeaders)
+      .expect(200);
+    expect(response.body).toMatchObject({ deleted: true, prediction });
+    await admin.get('/api/v1/predictions').expect(200).expect((result) => {
+      expect(result.body.items).toEqual([]);
+    });
+    await admin.get(`/api/v1/predictions/${prediction.id}`).expect(404);
+  });
+
+  it('refuse analyst et viewer', async () => {
+    for (const role of ['analyst', 'viewer'] as const) {
+      const { app } = makeHarness();
+      const agent = await loginAs(app, role);
+      await agent.delete(`/api/v1/predictions/${prediction.id}`)
+        .set(csrfHeaders)
+        .expect(403);
+    }
+  });
+
+  it('exige une session et valide l’identifiant', async () => {
+    const { app } = makeHarness();
+    await request(app).delete(`/api/v1/predictions/${prediction.id}`)
+      .set(csrfHeaders)
+      .expect(401);
+    const admin = await loginAs(app, 'admin');
+    await admin.delete('/api/v1/predictions/not-an-object-id')
+      .set(csrfHeaders)
+      .expect(400);
+  });
+
+  it('retourne 404 pour une prédiction inexistante', async () => {
+    const { app } = makeHarness();
+    const admin = await loginAs(app, 'admin');
+    await admin.delete(`/api/v1/predictions/${new ObjectId().toHexString()}`)
+      .set(csrfHeaders)
+      .expect(404);
   });
 });

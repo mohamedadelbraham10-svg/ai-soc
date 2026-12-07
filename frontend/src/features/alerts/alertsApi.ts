@@ -14,20 +14,33 @@ export type AlertRecord = {
   priority: AlertPriority;
   status: AlertStatus;
   assignedTo: string | null;
+  assignedBy: string | null;
+  assignedAt: string | null;
   createdAt: string;
   updatedAt: string;
   resolvedAt: string | null;
 };
 
 export type AlertHistoryRecord = {
+  action: 'created' | 'assigned' | 'reassigned' | 'unassigned' | 'status_changed' | 'comment' | 'reopened';
   previousStatus: AlertStatus;
   newStatus: AlertStatus;
   changedBy: string;
   changedByName: string;
   changedAt: string;
   comment?: string;
+  justification?: string;
   previousAssigneeId?: string | null;
   newAssigneeId?: string | null;
+};
+
+export type AlertCommentRecord = {
+  id: string;
+  alertId: string;
+  text: string;
+  authorId: string;
+  authorName: string;
+  createdAt: string;
 };
 
 export type AlertEvent = {
@@ -47,7 +60,7 @@ export type AlertPrediction = {
   createdAt: string;
 };
 
-export type AlertAssignee = { id: string; displayName: string; role: 'admin' | 'analyst' };
+export type AlertAssignee = { id: string; displayName: string; role: 'analyst' };
 
 export type AlertStats = {
   total: number;
@@ -84,7 +97,7 @@ export async function fetchAlerts(filters: AlertFilters = {}): Promise<AlertList
 }
 
 export async function fetchAlert(alertId: string): Promise<{
-  alert: AlertRecord & { history: AlertHistoryRecord[] };
+  alert: AlertRecord & { history: AlertHistoryRecord[]; comments: AlertCommentRecord[] };
   prediction: AlertPrediction | null;
   event: AlertEvent | null;
 }> {
@@ -96,18 +109,38 @@ export async function fetchAlertAssignees(): Promise<AlertAssignee[]> {
   return response.assignees;
 }
 
-export async function updateAlertStatus(alertId: string, status: AlertStatus, comment: string): Promise<AlertRecord> {
+export async function updateAlertStatus(
+  alertId: string,
+  status: AlertStatus,
+  details: { comment?: string; justification?: string } = {},
+): Promise<AlertRecord> {
   const response = await apiRequest<{ alert: AlertRecord }>(`/alerts/${encodeURIComponent(alertId)}/status`, {
     method: 'PATCH',
-    body: JSON.stringify({ status, ...(comment ? { comment } : {}) }),
+    body: JSON.stringify({ status, ...details }),
   });
   return response.alert;
 }
 
-export async function assignAlert(alertId: string, analystId: string | null, comment: string): Promise<AlertRecord> {
+export async function assignAlert(alertId: string, analystId: string | null): Promise<AlertRecord> {
   const response = await apiRequest<{ alert: AlertRecord }>(`/alerts/${encodeURIComponent(alertId)}/assignment`, {
     method: 'PATCH',
-    body: JSON.stringify({ analystId, ...(comment ? { comment } : {}) }),
+    body: JSON.stringify({ analystId }),
+  });
+  return response.alert;
+}
+
+export async function addAlertComment(alertId: string, text: string): Promise<AlertRecord> {
+  const response = await apiRequest<{ alert: AlertRecord }>(`/alerts/${encodeURIComponent(alertId)}/comments`, {
+    method: 'POST',
+    body: JSON.stringify({ text }),
+  });
+  return response.alert;
+}
+
+export async function reopenAlert(alertId: string): Promise<AlertRecord> {
+  const response = await apiRequest<{ alert: AlertRecord }>(`/alerts/${encodeURIComponent(alertId)}/reopen`, {
+    method: 'POST',
+    body: JSON.stringify({}),
   });
   return response.alert;
 }

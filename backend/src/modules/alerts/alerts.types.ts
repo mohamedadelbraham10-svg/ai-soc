@@ -2,19 +2,32 @@ import type { ObjectId } from 'mongodb';
 
 export const alertStatuses = ['open', 'investigating', 'resolved'] as const;
 export const alertPriorities = ['low', 'medium', 'high', 'critical'] as const;
+export const alertHistoryActions = ['created', 'assigned', 'reassigned', 'unassigned', 'status_changed', 'comment', 'reopened'] as const;
 
 export type AlertStatus = (typeof alertStatuses)[number];
 export type AlertPriority = (typeof alertPriorities)[number];
+export type AlertHistoryAction = (typeof alertHistoryActions)[number];
 
 export type AlertHistoryEntry = {
+  action?: AlertHistoryAction;
   previousStatus: AlertStatus;
   newStatus: AlertStatus;
   changedBy: ObjectId;
   changedByName: string;
   changedAt: Date;
   comment?: string;
+  justification?: string;
   previousAssigneeId?: ObjectId | null;
   newAssigneeId?: ObjectId | null;
+};
+
+export type AlertCommentDocument = {
+  _id: ObjectId;
+  alertId: ObjectId;
+  text: string;
+  authorId: ObjectId;
+  authorName: string;
+  createdAt: Date;
 };
 
 export type AlertDocument = {
@@ -28,10 +41,13 @@ export type AlertDocument = {
   priority: AlertPriority;
   status: AlertStatus;
   assignedTo?: ObjectId;
+  assignedBy?: ObjectId;
+  assignedAt?: Date;
   createdAt: Date;
   updatedAt: Date;
   resolvedAt?: Date;
   history: AlertHistoryEntry[];
+  comments?: AlertCommentDocument[];
 };
 
 export type AlertDto = {
@@ -45,6 +61,8 @@ export type AlertDto = {
   priority: AlertPriority;
   status: AlertStatus;
   assignedTo: string | null;
+  assignedBy: string | null;
+  assignedAt: string | null;
   createdAt: string;
   updatedAt: string;
   resolvedAt: string | null;
@@ -80,20 +98,31 @@ export type AlertStats = {
 };
 
 export type AlertHistoryDto = {
+  action: AlertHistoryAction;
   previousStatus: AlertStatus;
   newStatus: AlertStatus;
   changedBy: string;
   changedByName: string;
   changedAt: string;
   comment?: string;
+  justification?: string;
   previousAssigneeId?: string | null;
   newAssigneeId?: string | null;
+};
+
+export type AlertCommentDto = {
+  id: string;
+  alertId: string;
+  text: string;
+  authorId: string;
+  authorName: string;
+  createdAt: string;
 };
 
 export type AlertAssignee = {
   id: string;
   displayName: string;
-  role: 'admin' | 'analyst';
+  role: 'analyst';
 };
 
 export interface AlertsStore {
@@ -109,7 +138,7 @@ export interface AlertsStore {
     createdAt: Date;
   }): Promise<AlertDto | null>;
   list(options: AlertListOptions): Promise<AlertPage>;
-  findById(id: ObjectId): Promise<(AlertDto & { history: AlertHistoryDto[] }) | null>;
+  findById(id: ObjectId): Promise<(AlertDto & { history: AlertHistoryDto[]; comments: AlertCommentDto[] }) | null>;
   getStats(): Promise<AlertStats>;
   getHistory(id: ObjectId): Promise<AlertHistoryDto[] | null>;
   updateStatus(input: {
@@ -118,14 +147,40 @@ export interface AlertsStore {
     changedBy: ObjectId;
     changedByName: string;
     comment?: string;
+    justification?: string;
   }): Promise<AlertDto | null>;
   assign(input: {
     id: ObjectId;
     assignedTo: ObjectId | null;
     changedBy: ObjectId;
     changedByName: string;
-    comment?: string;
+  }): Promise<AlertDto | null>;
+  addComment(input: {
+    id: ObjectId;
+    text: string;
+    authorId: ObjectId;
+    authorName: string;
+  }): Promise<AlertDto | null>;
+  reopen(input: {
+    id: ObjectId;
+    changedBy: ObjectId;
+    changedByName: string;
   }): Promise<AlertDto | null>;
   isAssignableAnalyst(id: ObjectId): Promise<boolean>;
   listAssignees(): Promise<AlertAssignee[]>;
+}
+
+export type AlertWorkflowErrorCode =
+  | 'INVALID_TRANSITION'
+  | 'JUSTIFICATION_REQUIRED'
+  | 'ALERT_NOT_RESOLVED'
+  | 'ALERT_RESOLVED'
+  | 'NO_CHANGE'
+  | 'INVALID_ASSIGNEE';
+
+export class AlertWorkflowError extends Error {
+  constructor(readonly code: AlertWorkflowErrorCode) {
+    super(code);
+    this.name = 'AlertWorkflowError';
+  }
 }

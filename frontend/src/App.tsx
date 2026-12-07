@@ -7,6 +7,8 @@ import PredictionsPage from './features/predictions/PredictionsPage';
 import PredictionDetailPage from './features/predictions/PredictionDetailPage';
 import DashboardSummary from './features/dashboard/DashboardSummary';
 import AlertsPage from './features/alerts/AlertsPage';
+import EventDetailPage from './features/events/EventDetailPage';
+import AdminPage from './features/admin/AdminPage';
 
 export type SessionUser = {
   id: string;
@@ -235,19 +237,6 @@ function HomePage() {
   );
 }
 
-function AdminPage() {
-  return (
-    <main className="min-h-screen bg-slate-950 px-6 py-10 text-slate-100">
-      <section className="mx-auto max-w-3xl rounded-xl border border-slate-800 bg-slate-900 p-6">
-        <p className="text-sm font-semibold uppercase tracking-[0.2em] text-cyan-400">AI-SOC</p>
-        <h1 className="mt-3 text-2xl font-semibold">Espace administrateur</h1>
-        <p className="mt-2 text-slate-400">Cette route est réservée au rôle admin. La gestion des utilisateurs viendra dans un sprint ultérieur.</p>
-        <Link className="mt-5 inline-block text-sm text-cyan-300 underline" to="/">Retour</Link>
-      </section>
-    </main>
-  );
-}
-
 function AppRoutes() {
   return (
     <Routes>
@@ -256,6 +245,7 @@ function AppRoutes() {
         <Route path="/" element={<HomePage />} />
         <Route path="/imports" element={<ImportsPage />} />
         <Route path="/events" element={<EventsPage />} />
+        <Route path="/events/:eventId" element={<EventDetailPage />} />
         <Route path="/predictions/:predictionId" element={<PredictionDetailPage />} />
         <Route path="/predictions" element={<PredictionsPage />} />
         <Route path="/alerts/:alertId" element={<AlertsPage />} />

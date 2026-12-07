@@ -1,5 +1,6 @@
 import { ObjectId, type Collection, type Db, type Filter } from 'mongodb';
 import type {
+  IdempotentPredictionOutcome,
   PredictionDocument,
   PredictionDto,
   PredictionFilters,
@@ -36,17 +37,30 @@ export class PredictionsRepository implements PredictionsStore {
 
   async findLatestByEventId(eventId: ObjectId): Promise<PredictionDto | null> {
     const document = await this.predictions.findOne(
-      { eventId },
+      { eventId, deletedAt: { $exists: false } },
       { sort: { createdAt: -1, _id: -1 } },
     );
     return document ? toPredictionDto(document) : null;
   }
 
+  async hasDeletedForEvent(eventId: ObjectId): Promise<boolean> {
+    const deleted = await this.predictions.findOne(
+      { eventId, deletedAt: { $exists: true } },
+      { projection: { _id: 1 } },
+    );
+    return deleted !== null;
+  }
+
   async createIdempotently(
     input: Omit<PredictionDocument, '_id' | 'idempotencyEventId'>,
-  ): Promise<{ prediction: PredictionDto; created: boolean }> {
+  ): Promise<IdempotentPredictionOutcome> {
     const existing = await this.findLatestByEventId(input.eventId);
-    if (existing) return { prediction: existing, created: false };
+    if (existing) return { status: 'existing', prediction: existing };
+
+    // Prédictions historiques supprimées avant la Mission 21B : elles n'ont plus
+    // d'idempotencyEventId et ne réservent donc pas l'index. Ce contrôle n'est pas
+    // atomique ; la migration M21B remet le champ pour rendre la protection atomique.
+    if (await this.hasDeletedForEvent(input.eventId)) return { status: 'deleted' };
 
     const document: PredictionDocument = {
       _id: new ObjectId(),
@@ -54,6 +68,9 @@ export class PredictionsRepository implements PredictionsStore {
       idempotencyEventId: input.eventId,
     };
     try {
+      // L'index unique partiel idempotencyEventId garantit au plus un document par
+      // événement. softDelete conserve ce champ : un document supprimé continue donc
+      // d'occuper la place et $setOnInsert ne peut jamais insérer une nouvelle prédiction.
       await this.predictions.updateOne(
         { idempotencyEventId: input.eventId },
         { $setOnInsert: document },
@@ -63,21 +80,18 @@ export class PredictionsRepository implements PredictionsStore {
       if (!isDuplicateKeyError(error)) throw error;
     }
 
-    const stored = await this.predictions.findOne({ idempotencyEventId: input.eventId });
-    if (stored) {
-      return {
-        prediction: toPredictionDto(stored),
-        created: stored._id.equals(document._id),
-      };
-    }
-
-    const legacy = await this.findLatestByEventId(input.eventId);
-    if (legacy) return { prediction: legacy, created: false };
-    throw new Error('Prédiction non disponible après une création idempotente.');
+    const holder = await this.predictions.findOne({ idempotencyEventId: input.eventId });
+    if (!holder) throw new Error('Prédiction non disponible après une création idempotente.');
+    if (holder.deletedAt) return { status: 'deleted' };
+    return {
+      status: holder._id.equals(document._id) ? 'created' : 'existing',
+      prediction: toPredictionDto(holder),
+    };
   }
 
   async list(options: PredictionListOptions): Promise<PredictionPage> {
     const filter = toMongoFilter(options.filters);
+    filter.deletedAt = { $exists: false };
     if (options.before) {
       filter.$or = [
         { createdAt: { $lt: options.before.createdAt } },
@@ -103,8 +117,25 @@ export class PredictionsRepository implements PredictionsStore {
   }
 
   async findById(id: ObjectId): Promise<PredictionDto | null> {
-    const document = await this.predictions.findOne({ _id: id });
+    const document = await this.predictions.findOne({
+      _id: id,
+      deletedAt: { $exists: false },
+    });
     return document ? toPredictionDto(document) : null;
+  }
+
+  async softDelete(id: ObjectId, deletedBy: ObjectId): Promise<PredictionDto | null> {
+    const deletedAt = new Date();
+    const result = await this.predictions.findOneAndUpdate(
+      { _id: id, deletedAt: { $exists: false } },
+      {
+        // idempotencyEventId est volontairement conservé : il réserve l'événement dans
+        // l'index unique partiel et empêche atomiquement toute recréation.
+        $set: { deletedAt, deletedBy },
+      },
+      { returnDocument: 'after' },
+    );
+    return result ? toPredictionDto(result) : null;
   }
 }
 

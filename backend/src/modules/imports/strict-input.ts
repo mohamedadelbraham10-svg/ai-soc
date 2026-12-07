@@ -2,6 +2,8 @@ import { Transform, type TransformCallback } from 'node:stream';
 import { ImportProcessingError } from './import-error.js';
 import { importLimits } from './import-limits.js';
 
+// Caractères de contrôle volontairement recherchés : un fichier importé qui en contient est refusé.
+// eslint-disable-next-line no-control-regex
 const forbiddenControls = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/u;
 
 export class StrictInputTransform extends Transform {

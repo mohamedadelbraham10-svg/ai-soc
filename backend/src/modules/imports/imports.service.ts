@@ -1,5 +1,4 @@
 import { Transform, type TransformCallback, type Readable } from 'node:stream';
-import { ObjectId } from 'mongodb';
 import { ImportProcessingError, type RecordValidationError } from './import-error.js';
 import { importLimits } from './import-limits.js';
 import { normalizeRecord } from './normalize.js';

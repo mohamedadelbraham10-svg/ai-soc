@@ -17,7 +17,20 @@ export type PredictionDocument = {
   result: PredictionResult;
   createdAt: Date;
   triggeredBy: ObjectId;
+  deletedAt?: Date;
+  deletedBy?: ObjectId;
 };
+
+/**
+ * Résultat d’une matérialisation idempotente :
+ * - `created`  : cet appel a inséré la prédiction de l’événement ;
+ * - `existing` : une prédiction active existait déjà ;
+ * - `deleted`  : la prédiction de l’événement a été supprimée logiquement et ne sera jamais recréée.
+ */
+export type IdempotentPredictionOutcome =
+  | { status: 'created'; prediction: PredictionDto }
+  | { status: 'existing'; prediction: PredictionDto }
+  | { status: 'deleted' };
 
 export type PredictionDto = {
   id: string;
@@ -59,10 +72,10 @@ export interface PredictionsStore {
   ensureIndexes(): Promise<void>;
   create(input: Omit<PredictionDocument, '_id'>): Promise<PredictionDto>;
   findLatestByEventId(eventId: ObjectId): Promise<PredictionDto | null>;
-  createIdempotently(input: Omit<PredictionDocument, '_id' | 'idempotencyEventId'>): Promise<{
-    prediction: PredictionDto;
-    created: boolean;
-  }>;
+  /** Indique si au moins une prédiction de cet événement a été supprimée logiquement. */
+  hasDeletedForEvent(eventId: ObjectId): Promise<boolean>;
+  createIdempotently(input: Omit<PredictionDocument, '_id' | 'idempotencyEventId'>): Promise<IdempotentPredictionOutcome>;
   list(options: PredictionListOptions): Promise<PredictionPage>;
   findById(id: ObjectId): Promise<PredictionDto | null>;
+  softDelete(id: ObjectId, deletedBy: ObjectId): Promise<PredictionDto | null>;
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { Db, MongoClient } from 'mongodb';
+import type { MongoClient } from 'mongodb';
 import {
   createTemporaryMongoDatabase,
   createTemporaryMongoDatabaseName,

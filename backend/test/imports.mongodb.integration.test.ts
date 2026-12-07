@@ -10,6 +10,7 @@ import { createImportsRouter } from '../src/modules/imports/imports.routes.js';
 import { normalizeRecord } from '../src/modules/imports/normalize.js';
 import type { NormalizedNetworkEvent } from '../src/modules/imports/imports.types.js';
 import { readFile } from 'node:fs/promises';
+import { createIsolatedMongoDatabase, type TemporaryMongoDatabase } from './helpers/mongodb-test-database.js';
 
 const mongoUri = process.env.AI_SOC_MONGODB_TEST_URI;
 const origin = 'http://localhost:5173';
@@ -54,12 +55,14 @@ testSuite('vérification d’intégration MongoDB des imports', () => {
   let repository: ImportsRepository;
   let app: express.Express;
   let usersByRole: Map<UserRole, UserDocument>;
-  const databaseName = `ai_soc_import_validation_${process.pid}_${Date.now()}`;
+  let temporaryDatabase: TemporaryMongoDatabase | undefined;
 
   beforeAll(async () => {
     client = new MongoClient(mongoUri!);
     await client.connect();
-    db = client.db(databaseName);
+    // Base isolée ai_soc_m21b_imports_t_<uuid> : URI locale obligatoire, suppression après preuve de propriété.
+    temporaryDatabase = await createIsolatedMongoDatabase(client, mongoUri!, 'imports');
+    db = temporaryDatabase.db;
     repository = new ImportsRepository(db);
     await repository.ensureIndexes();
 
@@ -84,8 +87,10 @@ testSuite('vérification d’intégration MongoDB des imports', () => {
   }, 60_000);
 
   afterAll(async () => {
-    if (client) {
-      await db?.dropDatabase();
+    if (!client) return;
+    try {
+      await temporaryDatabase?.cleanup();
+    } finally {
       await client.close();
     }
   });

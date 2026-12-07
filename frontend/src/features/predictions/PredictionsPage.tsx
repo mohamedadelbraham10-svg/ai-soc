@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ApiError } from '../../lib/api';
-import { fetchPredictions, type PredictionFilters, type PredictionRecord } from './predictionsApi';
+import { deletePrediction, fetchPredictions, type PredictionFilters, type PredictionRecord } from './predictionsApi';
+import { useAuth } from '../../App';
 
 function formatDate(value: string): string {
   return new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(value));
@@ -20,6 +21,8 @@ function localDateToIso(value: string): string | undefined {
 }
 
 export default function PredictionsPage() {
+  const { user } = useAuth();
+  const canDelete = user?.role === 'admin';
   const [searchParams] = useSearchParams();
   const [filters, setFilters] = useState<PredictionFilters>(() => ({
     ...(searchParams.get('eventId') ? { eventId: searchParams.get('eventId')! } : {}),
@@ -31,6 +34,8 @@ export default function PredictionsPage() {
   const [error, setError] = useState('');
   const [filterError, setFilterError] = useState('');
   const [formRevision, setFormRevision] = useState(0);
+  const [successMessage, setSuccessMessage] = useState('');
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -91,6 +96,25 @@ export default function PredictionsPage() {
   function resetFilters() {
     setFilterError('');
     setFilters({});
+  }
+
+  async function removePrediction(item: PredictionRecord) {
+    if (!window.confirm(`Supprimer la prédiction ${item.id} ?`)) return;
+    setDeletingId(item.id);
+    setError('');
+    setSuccessMessage('');
+    try {
+      await deletePrediction(item.id);
+      setPredictions((current) => current.filter((prediction) => prediction.id !== item.id));
+      setSuccessMessage('Prédiction supprimée de l’historique.');
+      const page = await fetchPredictions(filters);
+      setPredictions(page.items);
+      setNextCursor(page.nextCursor);
+    } catch (requestError) {
+      setError(requestError instanceof ApiError ? requestError.message : 'Impossible de supprimer la prédiction.');
+    } finally {
+      setDeletingId(null);
+    }
     setFormRevision((revision) => revision + 1);
   }
 
@@ -132,6 +156,7 @@ export default function PredictionsPage() {
             </div>
           </form>
           {filterError && <p className="mt-3 text-sm text-rose-300" role="alert">{filterError}</p>}
+          {successMessage && <p className="mt-3 text-sm text-emerald-300" role="status">{successMessage}</p>}
         </section>
 
         <section aria-labelledby="prediction-list-title" className="mt-6 rounded-2xl border border-slate-800 bg-slate-900 p-5 sm:p-6">
@@ -146,7 +171,7 @@ export default function PredictionsPage() {
                   <th className="px-3 py-3 font-medium">Événement</th><th className="px-3 py-3 font-medium">Résultat</th>
                   <th className="px-3 py-3 font-medium">Score</th><th className="px-3 py-3 font-medium">Seuil</th>
                   <th className="px-3 py-3 font-medium">Modèle</th><th className="px-3 py-3 font-medium">Version</th>
-                  <th className="px-3 py-3 font-medium">Date</th><th className="px-3 py-3 font-medium">Utilisateur</th><th className="px-3 py-3 font-medium">Détail</th>
+                  <th className="px-3 py-3 font-medium">Date</th><th className="px-3 py-3 font-medium">Utilisateur</th><th className="px-3 py-3 font-medium">Détail</th>{canDelete && <th className="px-3 py-3 font-medium">Action</th>}
                 </tr></thead>
                 <tbody>
                   {predictions.map((item) => (
@@ -160,6 +185,18 @@ export default function PredictionsPage() {
                       <td className="px-3 py-3">{formatDate(item.createdAt)}</td>
                       <td className="px-3 py-3 break-all">{item.triggeredBy}</td>
                       <td className="px-3 py-3"><Link className="text-cyan-300 underline" to={`/predictions/${encodeURIComponent(item.id)}`}>Consulter</Link></td>
+                      {canDelete && (
+                        <td className="px-3 py-3">
+                          <button
+                            className="rounded border border-rose-700 px-3 py-1.5 text-xs text-rose-300 hover:border-rose-500 disabled:opacity-50"
+                            disabled={deletingId === item.id}
+                            onClick={() => void removePrediction(item)}
+                            type="button"
+                          >
+                            {deletingId === item.id ? 'Suppression…' : 'Supprimer'}
+                          </button>
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>

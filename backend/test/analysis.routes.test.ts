@@ -91,6 +91,7 @@ function makeHarness(options: {
   };
   const created: Array<Parameters<PredictionsStore['create']>[0]> = [];
   const predictionsByEvent = new Map<string, PredictionDto>();
+  const deletedEvents = new Set<string>();
   const reservationsByEvent = new Map<string, {
     status: AnalysisReservationStatus;
     leaseToken: string;
@@ -198,6 +199,7 @@ function makeHarness(options: {
       } satisfies PredictionDto;
     },
     findLatestByEventId: async (id) => predictionsByEvent.get(id.toHexString()) ?? null,
+    hasDeletedForEvent: async (id) => deletedEvents.has(id.toHexString()),
     createIdempotently: async (input) => {
       if (options.failInsert) throw new Error('MongoDB unavailable');
       if (options.failFirstMaterialization && !firstMaterializationFailed) {
@@ -205,8 +207,10 @@ function makeHarness(options: {
         throw new Error('Simulated process interruption after result publication');
       }
       const key = input.eventId.toHexString();
+      // Même sémantique que l'index unique : une prédiction supprimée occupe toujours l'événement.
+      if (deletedEvents.has(key)) return { status: 'deleted' as const };
       const previous = predictionsByEvent.get(key);
-      if (previous) return { prediction: previous, created: false };
+      if (previous) return { status: 'existing' as const, prediction: previous };
       created.push(input);
       const prediction: PredictionDto = {
         id: new ObjectId().toHexString(),
@@ -220,10 +224,19 @@ function makeHarness(options: {
         triggeredBy: input.triggeredBy.toHexString(),
       };
       predictionsByEvent.set(key, prediction);
-      return { prediction, created: true };
+      return { status: 'created' as const, prediction };
     },
     list: async () => ({ items: [], nextCursor: null }),
     findById: async () => null,
+    softDelete: async (id) => {
+      for (const [key, prediction] of predictionsByEvent) {
+        if (prediction.id !== id.toHexString()) continue;
+        predictionsByEvent.delete(key);
+        deletedEvents.add(key);
+        return prediction;
+      }
+      return null;
+    },
   };
   const alertCreations: unknown[] = [];
   const alertsByPrediction = new Map<string, NonNullable<Awaited<ReturnType<AlertsStore['createFromPrediction']>>>>();
@@ -248,6 +261,8 @@ function makeHarness(options: {
         priority: 'high',
         status: 'open',
         assignedTo: null,
+        assignedBy: null,
+        assignedAt: null,
         createdAt: input.createdAt.toISOString(),
         updatedAt: input.createdAt.toISOString(),
         resolvedAt: null,
@@ -261,6 +276,8 @@ function makeHarness(options: {
     getHistory: async () => null,
     updateStatus: async () => null,
     assign: async () => null,
+    addComment: async () => null,
+    reopen: async () => null,
     isAssignableAnalyst: async () => false,
     listAssignees: async () => [],
   };
@@ -287,7 +304,8 @@ function makeHarness(options: {
   };
   const app = createApp({
     db: { command: async () => ({ ok: 1 }) } as unknown as Db,
-    imports: {} as ImportsRepository,
+    // Mission 22 : l'analyse lit l'état de l'import ; null = événement sans document d'import (analysable).
+    imports: { findById: async () => null } as unknown as ImportsRepository,
     events,
     predictions,
     analysisReservations,
@@ -305,6 +323,15 @@ function makeHarness(options: {
     usersByRole,
     alertCreations,
     predictionsByEvent,
+    predictions,
+    alertsByPrediction,
+    analysisReservations,
+    /** Simule une suppression logique concurrente, invisible du contrôle préalable. */
+    markDeletedSilently: (id: ObjectId) => {
+      predictionsByEvent.delete(id.toHexString());
+      deletedEvents.add(id.toHexString());
+    },
+    reservationStatus: (id: ObjectId) => reservationsByEvent.get(id.toHexString())?.status,
     expireReservation: (id: ObjectId) => {
       const current = reservationsByEvent.get(id.toHexString());
       if (current) current.expired = true;
@@ -425,6 +452,125 @@ describe('POST /api/v1/analysis', () => {
     expect(requests).toHaveLength(1);
     expect(created).toHaveLength(1);
     expect(alertCreations).toHaveLength(2);
+  });
+
+  it('refuse en 409 la ré-analyse d’un événement dont la prédiction a été supprimée, sans ML ni nouvelle alerte', async () => {
+    const anomalousResponse = {
+      ...mlResponse,
+      prediction: { anomaly: true, score: 0.8, threshold: 0.5 },
+    };
+    const { app, requests, created, alertCreations, alertsByPrediction, predictions, predictionsByEvent } = makeHarness({
+      upstreamResponse: () => new Response(JSON.stringify(anomalousResponse), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    });
+    const analyst = await loginAs(app, 'analyst');
+
+    const first = await analyst.post('/api/v1/analysis').set(csrfHeaders).send(validRequest).expect(201);
+    expect(first.body.alert).not.toBeNull();
+    await predictions.softDelete(new ObjectId(first.body.prediction.id), new ObjectId());
+    expect(predictionsByEvent.has(eventId.toHexString())).toBe(false);
+
+    const retry = await analyst.post('/api/v1/analysis').set(csrfHeaders).send(validRequest).expect(409);
+
+    expect(retry.body.error.code).toBe('PREDICTION_DELETED');
+    expect(retry.body.error.message).toEqual(expect.any(String));
+    expect(requests).toHaveLength(1);
+    expect(created).toHaveLength(1);
+    expect(predictionsByEvent.has(eventId.toHexString())).toBe(false);
+    expect(alertCreations).toHaveLength(1);
+    expect(alertsByPrediction.size).toBe(1);
+  });
+
+  it('traite le résultat deleted pendant la reprise : 409, réservation libérée en failed, aucune alerte', async () => {
+    const anomalous = { ...mlResponse, prediction: { anomaly: true, score: 0.8, threshold: 0.5 } };
+    const harness = makeHarness({
+      failFirstMaterialization: true,
+      upstreamResponse: () => new Response(JSON.stringify(anomalous), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    });
+    const analyst = await loginAs(harness.app, 'analyst');
+
+    await analyst.post('/api/v1/analysis').set(csrfHeaders).send(validRequest).expect(500);
+    expect(harness.reservationStatus(eventId)).toBe('failed');
+    // Suppression concurrente survenue après le contrôle préalable (optimisation non atomique) :
+    // seule la matérialisation peut la détecter.
+    harness.markDeletedSilently(eventId);
+    const realCheck = harness.predictions.hasDeletedForEvent;
+    harness.predictions.hasDeletedForEvent = vi.fn().mockResolvedValueOnce(false).mockImplementation(realCheck);
+
+    const retry = await analyst.post('/api/v1/analysis').set(csrfHeaders).send(validRequest).expect(409);
+
+    expect(retry.body.error.code).toBe('PREDICTION_DELETED');
+    expect(harness.reservationStatus(eventId)).toBe('failed');
+    expect(harness.requests).toHaveLength(1);
+    expect(harness.created).toHaveLength(0);
+    expect(harness.alertCreations).toHaveLength(0);
+    const again = await analyst.post('/api/v1/analysis').set(csrfHeaders).send(validRequest).expect(409);
+    expect(again.body.error.code).toBe('PREDICTION_DELETED');
+    expect(harness.requests).toHaveLength(1);
+  });
+
+  it('traite le résultat deleted d’une réservation completed sans bail : 409 et réservation inchangée', async () => {
+    const anomalous = { ...mlResponse, prediction: { anomaly: true, score: 0.8, threshold: 0.5 } };
+    const harness = makeHarness({
+      upstreamResponse: () => new Response(JSON.stringify(anomalous), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    });
+    const analyst = await loginAs(harness.app, 'analyst');
+    await analyst.post('/api/v1/analysis').set(csrfHeaders).send(validRequest).expect(201);
+    expect(harness.reservationStatus(eventId)).toBe('completed');
+    harness.markDeletedSilently(eventId);
+    const realCheck = harness.predictions.hasDeletedForEvent;
+    harness.predictions.hasDeletedForEvent = vi.fn().mockResolvedValueOnce(false).mockImplementation(realCheck);
+
+    const retry = await analyst.post('/api/v1/analysis').set(csrfHeaders).send(validRequest).expect(409);
+
+    expect(retry.body.error.code).toBe('PREDICTION_DELETED');
+    expect(harness.reservationStatus(eventId)).toBe('completed');
+    expect(harness.requests).toHaveLength(1);
+    expect(harness.created).toHaveLength(1);
+    expect(harness.alertCreations).toHaveLength(1);
+  });
+
+  it('ne masque pas un bail perdu : deleted + fail() refusé donne 409 ANALYSIS_IN_PROGRESS', async () => {
+    const harness = makeHarness();
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    harness.predictions.createIdempotently = async () => {
+      harness.expireReservation(eventId);
+      return { status: 'deleted' as const };
+    };
+    const analyst = await loginAs(harness.app, 'analyst');
+
+    const response = await analyst.post('/api/v1/analysis').set(csrfHeaders).send(validRequest).expect(409);
+
+    expect(response.body.error.code).toBe('ANALYSIS_IN_PROGRESS');
+    expect(response.headers['retry-after']).toBe('1');
+    expect(harness.reservationStatus(eventId)).toBe('running');
+    expect(consoleError).toHaveBeenCalledWith(expect.stringContaining('Réservation non libérée'));
+    expect(harness.alertCreations).toHaveLength(0);
+    consoleError.mockRestore();
+  });
+
+  it('propage une erreur de fail() après un résultat deleted au lieu de la masquer', async () => {
+    const harness = makeHarness();
+    harness.predictions.createIdempotently = async () => ({ status: 'deleted' as const });
+    harness.analysisReservations.fail = async () => {
+      throw new Error('MongoDB unavailable during release');
+    };
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const analyst = await loginAs(harness.app, 'analyst');
+
+    const response = await analyst.post('/api/v1/analysis').set(csrfHeaders).send(validRequest).expect(500);
+
+    expect(response.body.error?.code).not.toBe('PREDICTION_DELETED');
+    expect(harness.alertCreations).toHaveLength(0);
+    consoleError.mockRestore();
   });
 
   it('ne crée qu’une prédiction lors de deux analyses concurrentes du même événement', async () => {

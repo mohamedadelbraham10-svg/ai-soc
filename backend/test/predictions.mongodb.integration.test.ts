@@ -184,4 +184,85 @@ testSuite('intégration MongoDB réelle des prédictions', () => {
     ))).toBe(true);
     expect(predictionCalls).toBe(1);
   }, 30_000);
+
+  it('supprime logiquement une prédiction sans supprimer son événement ni son alerte', async () => {
+    const eventId = new ObjectId();
+    const importId = new ObjectId();
+    await db.collection<NormalizedNetworkEvent>('network_events').insertOne({
+      _id: eventId,
+      importId,
+      recordNumber: 1,
+      profile: 'network-flow-v1',
+      kind: 'network_flow',
+      observedAt: new Date('2026-12-01T12:00:00Z'),
+      ingestedAt: new Date('2026-12-01T12:00:01Z'),
+      source: { ip: '192.0.2.10', port: 51514 },
+      destination: { ip: '198.51.100.20', port: 443 },
+      protocol: 'tcp',
+      flow: { bytes: 1400, packets: 12, durationMs: 82.5 },
+    });
+    const prediction = await predictions.create({
+      eventId,
+      importId,
+      model: 'isolation-forest-v1',
+      modelVersion: 'v1',
+      preprocessingVersion: 'ai-soc-flow-v1',
+      result: { anomaly: true, score: 0.7, threshold: 0.5 },
+      createdAt: new Date('2026-12-01T12:00:02Z'),
+      triggeredBy: usersByRole.get('admin')!._id,
+    });
+    await db.collection('alerts').insertOne({
+      _id: new ObjectId(),
+      predictionId: new ObjectId(prediction.id),
+      eventId,
+      title: 'Signal d’anomalie réseau',
+      description: 'Synthetic audit fixture',
+      score: 0.7,
+      threshold: 0.5,
+      priority: 'high',
+      status: 'open',
+      createdAt: new Date('2026-12-01T12:00:03Z'),
+      updatedAt: new Date('2026-12-01T12:00:03Z'),
+      history: [],
+    });
+
+    await request(app)
+      .delete(`/api/v1/predictions/${prediction.id}`)
+      .set('X-Test-Role', 'analyst')
+      .set('Origin', frontendOrigin)
+      .set('X-CSRF-Guard', '1')
+      .expect(403);
+    await request(app)
+      .delete(`/api/v1/predictions/${prediction.id}`)
+      .set('X-Test-Role', 'viewer')
+      .set('Origin', frontendOrigin)
+      .set('X-CSRF-Guard', '1')
+      .expect(403);
+
+    const deleted = await request(app)
+      .delete(`/api/v1/predictions/${prediction.id}`)
+      .set('X-Test-Role', 'admin')
+      .set('Origin', frontendOrigin)
+      .set('X-CSRF-Guard', '1')
+      .expect(200);
+    expect(deleted.body.deleted).toBe(true);
+
+    const stored = await db.collection('predictions').findOne({ _id: new ObjectId(prediction.id) });
+    expect(stored?.deletedAt).toBeInstanceOf(Date);
+    expect(stored?.deletedBy).toEqual(usersByRole.get('admin')?._id);
+    expect(stored?.idempotencyEventId).toBeUndefined();
+
+    await request(app)
+      .get(`/api/v1/predictions/${prediction.id}`)
+      .set('X-Test-Role', 'admin')
+      .expect(404);
+    const list = await request(app)
+      .get('/api/v1/predictions')
+      .set('X-Test-Role', 'admin')
+      .expect(200);
+    expect(list.body.items.map((item: { id: string }) => item.id)).not.toContain(prediction.id);
+
+    expect(await db.collection('network_events').countDocuments({ _id: eventId })).toBe(1);
+    expect(await db.collection('alerts').countDocuments({ predictionId: new ObjectId(prediction.id) })).toBe(1);
+  }, 30_000);
 });

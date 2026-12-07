@@ -74,6 +74,8 @@ export const createImportQuerySchema = z.object({
     .trim()
     .min(1)
     .max(120)
+    // Caractères de contrôle volontairement recherchés : ils sont interdits dans le nom logique.
+    // eslint-disable-next-line no-control-regex
     .refine((value) => !/[\\/\u0000-\u001F\u007F]/u.test(value), 'Le nom logique contient des caractères interdits.'),
   format: importFormatSchema,
   profile: importProfileSchema,

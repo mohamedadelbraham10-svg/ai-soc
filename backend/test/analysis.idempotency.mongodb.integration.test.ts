@@ -5,7 +5,6 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { UserRepository, type UserRole } from '../src/db/users.js';
 import { AlertsRepository } from '../src/modules/alerts/alerts.repository.js';
-import type { AlertsStore } from '../src/modules/alerts/alerts.types.js';
 import type { AnalysisPredictionClient } from '../src/modules/analysis/ml-api.client.js';
 import { AnalysisReservationsRepository } from '../src/modules/analysis/analysis-reservations.repository.js';
 import { createAnalysisRouter } from '../src/modules/analysis/analysis.routes.js';

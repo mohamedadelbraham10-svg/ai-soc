@@ -91,6 +91,46 @@ describe('page Prédictions', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Stockage indisponible');
   });
 
+  it('permet uniquement à l’administrateur de supprimer puis actualise l’historique', async () => {
+    let deleted = false;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/v1/auth/me') return response(200, { user: {
+        id: 'admin-user', email: 'admin@example.test', displayName: 'Administrateur', role: 'admin',
+      } });
+      if (url === `/api/v1/predictions/${normalPrediction.id}` && init?.method === 'DELETE') {
+        deleted = true;
+        return response(200, { prediction: normalPrediction, deleted: true });
+      }
+      if (url.startsWith('/api/v1/predictions?')) {
+        return response(200, {
+          items: deleted ? [anomalyPrediction] : [normalPrediction, anomalyPrediction],
+          nextCursor: null,
+        });
+      }
+      return response(404, { error: { message: 'Introuvable' } });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const user = userEvent.setup();
+    window.history.replaceState({}, '', '/');
+    render(<App />);
+    await user.click(await screen.findByRole('link', { name: 'Consulter les prédictions' }));
+    await screen.findByRole('cell', { name: 'Normal' });
+    await user.click(screen.getAllByRole('button', { name: 'Supprimer' })[0]);
+    expect(await screen.findByText('Prédiction supprimée de l’historique.')).toBeInTheDocument();
+    expect(screen.queryByRole('cell', { name: 'Normal' })).not.toBeInTheDocument();
+  });
+
+  it('ne montre aucun bouton Supprimer aux rôles analyst et viewer', async () => {
+    for (const role of ['analyst', 'viewer'] as const) {
+      await openPredictions(role);
+      expect(screen.queryByRole('button', { name: 'Supprimer' })).not.toBeInTheDocument();
+      vi.unstubAllGlobals();
+      window.history.replaceState({}, '', '/');
+    }
+  });
+
   it('applique les filtres autorisés et charge la page suivante', async () => {
     const fetchMock = setupApp('analyst', (url) => {
       const params = new URL(url, 'http://localhost').searchParams;

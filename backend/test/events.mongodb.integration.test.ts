@@ -8,6 +8,7 @@ import { requireSameOrigin } from '../src/middleware/security.js';
 import { createEventsRouter } from '../src/modules/events/events.routes.js';
 import { EventsRepository } from '../src/modules/events/events.repository.js';
 import type { NormalizedNetworkEvent } from '../src/modules/imports/imports.types.js';
+import { createIsolatedMongoDatabase, type TemporaryMongoDatabase } from './helpers/mongodb-test-database.js';
 
 const mongoUri = process.env.AI_SOC_MONGODB_TEST_URI;
 const testSuite = mongoUri ? describe : describe.skip;
@@ -86,12 +87,14 @@ testSuite('intégration MongoDB réelle des routes Events', () => {
   let db: Db;
   let app: express.Express;
   let usersByRole: Map<UserRole, UserDocument>;
-  const databaseName = `ai_soc_events_validation_${process.pid}_${Date.now()}`;
+  let temporaryDatabase: TemporaryMongoDatabase | undefined;
 
   beforeAll(async () => {
     client = new MongoClient(mongoUri!);
     await client.connect();
-    db = client.db(databaseName);
+    // Base isolée ai_soc_m21b_events_t_<uuid> : URI locale obligatoire, suppression après preuve de propriété.
+    temporaryDatabase = await createIsolatedMongoDatabase(client, mongoUri!, 'events');
+    db = temporaryDatabase.db;
 
     const users = (['admin', 'analyst', 'viewer'] as const).map(makeUser);
     usersByRole = new Map(users.map((user) => [user.role, user]));
@@ -130,8 +133,10 @@ testSuite('intégration MongoDB réelle des routes Events', () => {
   }, 60_000);
 
   afterAll(async () => {
-    if (client) {
-      await db?.dropDatabase();
+    if (!client) return;
+    try {
+      await temporaryDatabase?.cleanup();
+    } finally {
       await client.close();
     }
   });

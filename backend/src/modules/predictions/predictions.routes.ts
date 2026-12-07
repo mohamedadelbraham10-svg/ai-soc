@@ -1,6 +1,7 @@
 import { Router } from 'express';
+import { ObjectId } from 'mongodb';
 import type { UserStore } from '../../db/users.js';
-import { requireAuthentication } from '../../middleware/auth.js';
+import { requireAuthentication, requireRole } from '../../middleware/auth.js';
 import { predictionIdParamSchema, predictionsListQuerySchema } from './predictions.schemas.js';
 import { PredictionsService } from './predictions.service.js';
 import type { PredictionsStore } from './predictions.types.js';
@@ -47,6 +48,44 @@ export function createPredictionsRouter(predictions: PredictionsStore, users: Us
       next(error);
     }
   });
+
+  router.delete(
+    '/:predictionId',
+    requireAuthentication(users),
+    requireRole('admin'),
+    async (req, res, next) => {
+      const params = predictionIdParamSchema.safeParse(req.params);
+      if (!params.success) {
+        res.status(400).json({
+          error: { code: 'INVALID_PREDICTION_ID', message: 'L’identifiant de la prédiction est invalide.' },
+        });
+        return;
+      }
+
+      try {
+        const deletedById = res.locals.currentUser?.id;
+        if (!deletedById) {
+          res.status(401).json({
+            error: { code: 'UNAUTHENTICATED', message: 'Authentification requise.' },
+          });
+          return;
+        }
+        const deleted = await predictions.softDelete(
+          new ObjectId(params.data.predictionId),
+          new ObjectId(deletedById),
+        );
+        if (!deleted) {
+          res.status(404).json({
+            error: { code: 'PREDICTION_NOT_FOUND', message: 'Prédiction introuvable.' },
+          });
+          return;
+        }
+        res.status(200).json({ prediction: deleted, deleted: true });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
 
   return router;
 }

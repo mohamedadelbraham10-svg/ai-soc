@@ -19,6 +19,10 @@ export interface PublicUser {
   email: string;
   displayName: string;
   role: UserRole;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+  lastLoginAt?: string;
 }
 
 export interface UserStore {
@@ -34,6 +38,15 @@ export interface UserStore {
   touchLastLogin(id: ObjectId): Promise<void>;
   count(): Promise<number>;
   countAdmins(): Promise<number>;
+  listUsers?(): Promise<PublicUser[]>;
+  createManaged?(input: {
+    email: string;
+    displayName: string;
+    passwordHash: string;
+    role: UserRole;
+  }): Promise<PublicUser>;
+  updateRole?(id: string, role: UserRole): Promise<PublicUser | null>;
+  setActive?(id: string, active: boolean): Promise<PublicUser | null>;
 }
 
 export class UserRepository implements UserStore {
@@ -93,17 +106,107 @@ export class UserRepository implements UserStore {
   async countAdmins(): Promise<number> {
     return this.collection.countDocuments({ role: 'admin', active: true });
   }
+
+  async listUsers(): Promise<PublicUser[]> {
+    const users = await this.collection
+      .find({})
+      .sort({ createdAt: -1, _id: -1 })
+      .project({
+        _id: 1,
+        emailNormalized: 1,
+        displayName: 1,
+        role: 1,
+        active: 1,
+        createdAt: 1,
+        updatedAt: 1,
+        lastLoginAt: 1,
+      })
+      .toArray() as UserDocument[];
+    return users.map(toPublicUserDetails);
+  }
+
+  async createManaged(input: {
+    email: string;
+    displayName: string;
+    passwordHash: string;
+    role: UserRole;
+  }): Promise<PublicUser> {
+    const user = await this.create(input);
+    return toPublicUserDetails(user);
+  }
+
+  async updateRole(id: string, role: UserRole): Promise<PublicUser | null> {
+    if (!ObjectId.isValid(id)) return null;
+    const userId = new ObjectId(id);
+    const current = await this.collection.findOne({ _id: userId });
+    if (!current) return null;
+    const removesActiveAdmin = current.role === 'admin' && role !== 'admin' && current.active;
+    if (removesActiveAdmin) {
+      const activeAdmins = await this.countAdmins();
+      if (activeAdmins <= 1) throw new Error('LAST_ACTIVE_ADMIN');
+    }
+    await this.collection.updateOne(
+      { _id: userId },
+      { $set: { role, updatedAt: new Date() } },
+    );
+    if (removesActiveAdmin) await this.ensureAnActiveAdminRemains(userId);
+    const updated = await this.collection.findOne({ _id: userId });
+    return updated ? toPublicUserDetails(updated) : null;
+  }
+
+  async setActive(id: string, active: boolean): Promise<PublicUser | null> {
+    if (!ObjectId.isValid(id)) return null;
+    const userId = new ObjectId(id);
+    const current = await this.collection.findOne({ _id: userId });
+    if (!current) return null;
+    const removesActiveAdmin = current.role === 'admin' && current.active && !active;
+    if (removesActiveAdmin) {
+      const activeAdmins = await this.countAdmins();
+      if (activeAdmins <= 1) throw new Error('LAST_ACTIVE_ADMIN');
+    }
+    await this.collection.updateOne(
+      { _id: userId },
+      { $set: { active, updatedAt: new Date() } },
+    );
+    if (removesActiveAdmin) await this.ensureAnActiveAdminRemains(userId);
+    const updated = await this.collection.findOne({ _id: userId });
+    return updated ? toPublicUserDetails(updated) : null;
+  }
+
+  /**
+   * Le contrôle « compter puis modifier » n'est pas atomique (MongoDB autonome, sans transaction) :
+   * deux retraits simultanés d'administrateurs peuvent tous deux voir 2 administrateurs actifs.
+   * Après l'écriture, on recompte ; s'il ne reste aucun administrateur actif, on rétablit cet
+   * utilisateur comme administrateur actif (son état d'avant) et on refuse la demande.
+   * Invariant : à la fin de chaque demande, au moins un administrateur actif existe.
+   */
+  private async ensureAnActiveAdminRemains(userId: ObjectId): Promise<void> {
+    if (await this.countAdmins() > 0) return;
+    await this.collection.updateOne(
+      { _id: userId },
+      { $set: { role: 'admin', active: true, updatedAt: new Date() } },
+    );
+    throw new Error('LAST_ACTIVE_ADMIN');
+  }
 }
 
 export function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
 }
 
-export function toPublicUser(user: UserDocument): PublicUser {
+function toPublicUserDetails(user: UserDocument): PublicUser {
   return {
     id: user._id.toHexString(),
     email: user.emailNormalized,
     displayName: user.displayName,
     role: user.role,
+    active: user.active,
+    createdAt: user.createdAt.toISOString(),
+    updatedAt: user.updatedAt.toISOString(),
+    ...(user.lastLoginAt ? { lastLoginAt: user.lastLoginAt.toISOString() } : {}),
   };
+}
+
+export function toPublicUser(user: UserDocument): PublicUser {
+  return toPublicUserDetails(user);
 }
