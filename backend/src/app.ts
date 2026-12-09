@@ -44,6 +44,7 @@ export type AppDependencies = {
   config: AppConfig;
   analysisClient?: AnalysisPredictionClient;
   loginLimit?: number;
+  accountLoginLimit?: number;
   sessionMaxAgeMs?: number;
 };
 
@@ -61,11 +62,16 @@ export function createApp({
   config,
   analysisClient,
   loginLimit,
+  accountLoginLimit,
   sessionMaxAgeMs,
 }: AppDependencies): Express {
   const app = express();
 
   app.disable('x-powered-by');
+  // Mission 24C (M24A-01, M24A-03) : réglage toujours explicite. Avec « loopback », Express ne
+  // lit X-Forwarded-For / X-Forwarded-Proto que si la connexion vient d'un proxy local ; sinon
+  // ces en-têtes, fournis par le client, sont ignorés.
+  app.set('trust proxy', config.trustProxy === 'loopback' ? 'loopback' : false);
   app.use(helmet());
   app.use(express.json({ limit: '16kb', type: 'application/json' }));
   app.use(createSessionMiddleware(mongoClient, config, sessionMaxAgeMs, sessionStore));
@@ -79,7 +85,7 @@ export function createApp({
   const importStore = imports ?? new ImportsRepository(db);
   api.use('/health', createHealthRouter(db));
   api.use(requireSameOrigin(config.frontendOrigin));
-  api.use('/auth', createAuthRouter({ users, isProduction: config.isProduction, loginLimit }));
+  api.use('/auth', createAuthRouter({ users, isProduction: config.isProduction, loginLimit, accountLoginLimit }));
   api.use('/admin', createAdminRouter(users));
   api.use('/imports', createImportsRouter(importStore, users));
   api.use('/events', createEventsRouter(eventStore, users));
@@ -88,7 +94,10 @@ export function createApp({
     eventStore,
     predictionStore,
     analysisReservationStore,
-    analysisClient ?? new MlApiClient(fetch, config.mlApiBaseUrl),
+    analysisClient ?? new MlApiClient(fetch, config.mlApiBaseUrl, {
+      ...(config.mlSharedSecret ? { sharedSecret: config.mlSharedSecret } : {}),
+      ...(config.mlExpectedModelSha256 ? { expectedModelSha256: config.mlExpectedModelSha256 } : {}),
+    }),
     alertStore,
     importStore,
   ));

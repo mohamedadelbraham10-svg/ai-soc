@@ -25,9 +25,13 @@ export function createImportsRouter(repository: ImportsRepository, users: UserSt
   const router = Router();
   const service = new ImportsService(repository);
   const activeUserIds = new Set<string>();
+  // Mission 24C (M24A-01) : limite par compte authentifié et non plus par adresse IP. Derrière un
+  // proxy, tous les utilisateurs partageaient la même adresse : 5 imports suffisaient à bloquer
+  // tout le monde. Le limiteur est placé après requireAuthentication : l'utilisateur est connu.
   const importRateLimit = rateLimit({
     windowMs: 15 * 60 * 1000,
     limit: 5,
+    keyGenerator: (_req, res) => `user:${String(res.locals.currentUser?.id ?? 'unknown')}`,
     standardHeaders: 'draft-8',
     legacyHeaders: false,
     message: { error: { code: 'IMPORT_RATE_LIMITED', message: 'Trop d’imports. Réessaie plus tard.' } },

@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 import hashlib
+import hmac
+import os
 from pathlib import Path
+import re
+import time
 from typing import Literal
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from .baseline import MODEL_ID
@@ -72,11 +76,65 @@ def artifact_sha256(path: str | Path) -> str:
     return digest.hexdigest()
 
 
+# Mission 24C (M24A-06) : authentification interne Express <-> FastAPI par HMAC-SHA256.
+# Le secret ne circule jamais. La requête est signée (horodatage, nonce, corps) ; la réponse est
+# signée sur le nonce reçu, ce qui permet à Express de refuser un service qui n'a pas le secret.
+# Format identique à backend/src/modules/analysis/ml-api.client.ts.
+SHARED_SECRET_ENV = "AI_SOC_ML_SHARED_SECRET"
+ENABLE_DOCS_ENV = "AI_SOC_ML_ENABLE_DOCS"
+SIGNATURE_HEADER = "x-ai-soc-signature"
+TIMESTAMP_HEADER = "x-ai-soc-timestamp"
+NONCE_HEADER = "x-ai-soc-nonce"
+MAX_CLOCK_SKEW_SECONDS = 60
+_NONCE_PATTERN = re.compile(r"[a-f0-9]{32}")
+_SIGNATURE_PATTERN = re.compile(r"[a-f0-9]{64}")
+_TIMESTAMP_PATTERN = re.compile(r"[0-9]{1,12}")
+
+
+def sign_request(secret: str, timestamp: str, nonce: str, body: bytes) -> str:
+    message = f"ai-soc-ml-request\n{timestamp}\n{nonce}\n".encode() + body
+    return hmac.new(secret.encode(), message, hashlib.sha256).hexdigest()
+
+
+def sign_response(secret: str, nonce: str, status: int, body: bytes) -> str:
+    message = f"ai-soc-ml-response\n{nonce}\n{status}\n".encode() + body
+    return hmac.new(secret.encode(), message, hashlib.sha256).hexdigest()
+
+
+def _resolve_shared_secret(explicit: str | None) -> str | None:
+    value = explicit if explicit is not None else os.environ.get(SHARED_SECRET_ENV, "")
+    if not value:
+        return None
+    if len(value) < 32:
+        raise RuntimeError(f"{SHARED_SECRET_ENV} must contain at least 32 characters.")
+    return value
+
+
+def _is_authentic_request(secret: str, timestamp: str, nonce: str, signature: str, body: bytes) -> bool:
+    if not (
+        _TIMESTAMP_PATTERN.fullmatch(timestamp)
+        and _NONCE_PATTERN.fullmatch(nonce)
+        and _SIGNATURE_PATTERN.fullmatch(signature)
+    ):
+        return False
+    if abs(time.time() - int(timestamp)) > MAX_CLOCK_SKEW_SECONDS:
+        return False
+    return hmac.compare_digest(sign_request(secret, timestamp, nonce, body), signature)
+
+
 def create_app(
     model_path: str | Path = MODEL_ARTIFACT_PATH,
     predictor_loader: PredictorLoader | None = None,
+    shared_secret: str | None = None,
+    enable_docs: bool | None = None,
 ) -> FastAPI:
-    """Build the service and load its trusted artifact exactly once at startup."""
+    """Build the service and load its trusted artifact exactly once at startup.
+
+    shared_secret / enable_docs default to AI_SOC_ML_SHARED_SECRET and AI_SOC_ML_ENABLE_DOCS=1.
+    Without a secret, /predict stays unauthenticated (local development only).
+    """
+    secret = _resolve_shared_secret(shared_secret)
+    docs_enabled = enable_docs if enable_docs is not None else os.environ.get(ENABLE_DOCS_ENV) == "1"
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
@@ -98,11 +156,53 @@ def create_app(
         application.state.model_sha256 = digest_after
         yield
 
+    # Mission 24C : documentation interactive et schéma OpenAPI désactivés par défaut.
     application = FastAPI(
         title="AI-SOC ML API",
         version="1.0.0",
         lifespan=lifespan,
+        docs_url="/docs" if docs_enabled else None,
+        redoc_url="/redoc" if docs_enabled else None,
+        openapi_url="/openapi.json" if docs_enabled else None,
     )
+
+    if secret is not None:
+
+        @application.middleware("http")
+        async def authenticate_internal_calls(
+            request: Request, call_next: Callable[[Request], Awaitable[Response]]
+        ) -> Response:
+            # Seul GET /health (état du service) reste public.
+            if request.method == "GET" and request.url.path == "/health":
+                return await call_next(request)
+            nonce = request.headers.get(NONCE_HEADER, "")
+            body = await request.body()
+            if not _is_authentic_request(
+                secret,
+                request.headers.get(TIMESTAMP_HEADER, ""),
+                nonce,
+                request.headers.get(SIGNATURE_HEADER, ""),
+                body,
+            ):
+                return JSONResponse(
+                    status_code=401,
+                    content={
+                        "error": {
+                            "code": "ML_UNAUTHORIZED",
+                            "message": "Appel interne non authentifié.",
+                        }
+                    },
+                )
+            response = await call_next(request)
+            payload = b"".join([chunk async for chunk in response.body_iterator])  # type: ignore[attr-defined]
+            headers = dict(response.headers)
+            headers[SIGNATURE_HEADER] = sign_response(secret, nonce, response.status_code, payload)
+            return Response(
+                content=payload,
+                status_code=response.status_code,
+                headers=headers,
+                media_type=response.media_type,
+            )
 
     @application.exception_handler(RequestValidationError)
     async def invalid_request_handler(

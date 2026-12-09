@@ -10,6 +10,13 @@ const environmentSchema = z.object({
   SESSION_SECRET: z.string().min(32),
   SESSION_STORE_HMAC_KEY: z.string().min(32),
   AI_SOC_ML_API_URL: z.string().optional(),
+  // Mission 24C : seules deux valeurs. L'API n'écoute que sur 127.0.0.1, donc un proxy de
+  // confiance est forcément local ; « true », un nombre ou une liste sont refusés.
+  AI_SOC_TRUST_PROXY: z.enum(['false', 'loopback']).default('false'),
+  // Secret partagé Express ↔ FastAPI (signature HMAC des requêtes et des réponses).
+  AI_SOC_ML_SHARED_SECRET: z.string().min(32).max(256).optional(),
+  // Empreinte SHA-256 attendue du modèle servi par FastAPI (facultative).
+  AI_SOC_ML_MODEL_SHA256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
 });
 
 export type AppConfig = {
@@ -23,6 +30,12 @@ export type AppConfig = {
   isProduction: boolean;
   /** Origine du service FastAPI, validée par parseMlApiBaseUrl (bouclage local uniquement). */
   mlApiBaseUrl?: string;
+  /** Mission 24C : proxy HTTPS de confiance. Absent ou false : X-Forwarded-* est ignoré. */
+  trustProxy?: 'loopback' | false;
+  /** Mission 24C : secret de signature HMAC partagé avec FastAPI. */
+  mlSharedSecret?: string;
+  /** Mission 24C : empreinte SHA-256 attendue du modèle (refus si différente). */
+  mlExpectedModelSha256?: string;
 };
 
 export function readConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -44,6 +57,19 @@ export function readConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
   } catch (error) {
     throw new Error(`Configuration invalide. ${error instanceof Error ? error.message : 'AI_SOC_ML_API_URL'}`, { cause: error });
   }
+
+  // Mission 24C : en production, l'API (HTTP sur 127.0.0.1) est forcément derrière un proxy HTTPS
+  // local, et le service ML doit être authentifié. Sans cela, le démarrage est refusé.
+  if (values.NODE_ENV === 'production') {
+    const missing = [
+      ...(values.AI_SOC_TRUST_PROXY === 'loopback' ? [] : ['AI_SOC_TRUST_PROXY=loopback']),
+      ...(values.AI_SOC_ML_SHARED_SECRET ? [] : ['AI_SOC_ML_SHARED_SECRET']),
+    ];
+    if (missing.length > 0) {
+      throw new Error(`Configuration invalide. Obligatoire en production : ${missing.join(', ')}`);
+    }
+  }
+
   return {
     nodeEnv: values.NODE_ENV,
     port: values.PORT,
@@ -54,5 +80,8 @@ export function readConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
     sessionStoreHmacKey: values.SESSION_STORE_HMAC_KEY,
     isProduction: values.NODE_ENV === 'production',
     mlApiBaseUrl,
+    trustProxy: values.AI_SOC_TRUST_PROXY === 'loopback' ? 'loopback' : false,
+    ...(values.AI_SOC_ML_SHARED_SECRET ? { mlSharedSecret: values.AI_SOC_ML_SHARED_SECRET } : {}),
+    ...(values.AI_SOC_ML_MODEL_SHA256 ? { mlExpectedModelSha256: values.AI_SOC_ML_MODEL_SHA256 } : {}),
   };
 }
