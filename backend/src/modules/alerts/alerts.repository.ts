@@ -22,8 +22,19 @@ type UserRecord = {
   active: boolean;
 };
 
+/**
+ * Mission 24C (M24A-07) : durée maximale accordée par MongoDB à une recherche d'alertes (liste et
+ * comptage). La recherche textuelle lit chaque alerte : son coût croît avec la collection. Au-delà
+ * de cette durée, MongoDB abandonne la requête (MaxTimeMSExpired) au lieu de continuer à charger
+ * le serveur.
+ */
+export const ALERTS_LIST_MAX_TIME_MS = 2_000;
+
 export class AlertsRepository implements AlertsStore {
-  constructor(private readonly db: Db) {}
+  constructor(
+    private readonly db: Db,
+    private readonly listMaxTimeMs = ALERTS_LIST_MAX_TIME_MS,
+  ) {}
 
   private get alerts(): Collection<AlertDocument> {
     return this.db.collection<AlertDocument>('alerts');
@@ -116,8 +127,9 @@ export class AlertsRepository implements AlertsStore {
         .sort({ createdAt: -1, _id: -1 })
         .skip((options.page - 1) * options.limit)
         .limit(options.limit)
+        .maxTimeMS(this.listMaxTimeMs)
         .toArray(),
-      this.alerts.countDocuments(filter),
+      this.alerts.countDocuments(filter, { maxTimeMS: this.listMaxTimeMs }),
     ]);
     return {
       items: documents.map(toAlertDto),

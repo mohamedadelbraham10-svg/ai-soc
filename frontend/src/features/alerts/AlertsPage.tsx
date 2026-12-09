@@ -3,12 +3,15 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ApiError } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import {
+  ALERTS_MAX_PAGE,
+  ALERTS_PAGE_SIZE,
   addAlertComment,
   assignAlert,
   type AlertCommentRecord,
   fetchAlert,
   fetchAlertAssignees,
   fetchAlerts,
+  hasNextAlertsPage,
   reopenAlert,
   updateAlertStatus,
   type AlertAssignee,
@@ -86,7 +89,7 @@ function AlertListPage() {
     let active = true;
     fetchAlerts({
       page,
-      limit: 20,
+      limit: ALERTS_PAGE_SIZE,
       ...(applied.search ? { search: applied.search } : {}),
       ...(applied.status ? { status: applied.status as AlertStatus } : {}),
       ...(applied.priority ? { priority: applied.priority as AlertPriority } : {}),
@@ -197,8 +200,11 @@ function AlertListPage() {
           <div className="mt-4 flex items-center justify-between gap-3 text-sm text-slate-400">
             <button className="rounded border border-slate-700 px-3 py-2 disabled:opacity-40" disabled={page <= 1 || loading} onClick={() => setPage((value) => value - 1)} type="button">Précédent</button>
             <span>Page {page} / {Math.max(totalPages, 1)}</span>
-            <button className="rounded border border-slate-700 px-3 py-2 disabled:opacity-40" disabled={page >= totalPages || loading} onClick={() => setPage((value) => value + 1)} type="button">Suivant</button>
+            <button className="rounded border border-slate-700 px-3 py-2 disabled:opacity-40" disabled={!hasNextAlertsPage(page, totalPages) || loading} onClick={() => setPage((value) => value + 1)} type="button">Suivant</button>
           </div>
+          {totalPages > ALERTS_MAX_PAGE && page >= ALERTS_MAX_PAGE && (
+            <p className="mt-2 text-sm text-amber-300" role="status">Les {ALERTS_MAX_PAGE} premières pages seulement sont consultables : affine les filtres (dates, statut, priorité) pour voir les alertes plus anciennes.</p>
+          )}
         </section>
       </div>
     </main>

@@ -144,3 +144,14 @@ export async function reopenAlert(alertId: string): Promise<AlertRecord> {
   });
   return response.alert;
 }
+
+/**
+ * Mission 24C (M24A-07) : l'API refuse une pagination au-delà de 10 000 alertes (page × taille).
+ * Au-delà, il faut affiner les filtres.
+ */
+export const ALERTS_PAGE_SIZE = 20;
+export const ALERTS_MAX_PAGE = 10_000 / ALERTS_PAGE_SIZE;
+
+export function hasNextAlertsPage(page: number, totalPages: number): boolean {
+  return page < totalPages && page < ALERTS_MAX_PAGE;
+}

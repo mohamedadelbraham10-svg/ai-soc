@@ -1,7 +1,9 @@
 import { ObjectId } from 'mongodb';
 import { Router } from 'express';
+import rateLimit from 'express-rate-limit';
 import type { UserStore } from '../../db/users.js';
 import { requireAuthentication, requireRole } from '../../middleware/auth.js';
+import { logSecurityEvent, requestContext } from '../../shared/security-log.js';
 import type { EventsStore } from '../events/events.types.js';
 import type { PredictionsStore } from '../predictions/predictions.types.js';
 import {
@@ -14,6 +16,14 @@ import {
 } from './alerts.schemas.js';
 import { AlertWorkflowError, type AlertsStore } from './alerts.types.js';
 
+/** Mission 24C (M24A-07) : consultations de la liste par compte et par minute. */
+export const ALERTS_LIST_REQUESTS_PER_MINUTE = 120;
+
+/** Erreur MongoDB « MaxTimeMSExpired » (code 50) : la requête a dépassé ALERTS_LIST_MAX_TIME_MS. */
+function isMaxTimeExpired(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === 50;
+}
+
 export function createAlertsRouter(
   alerts: AlertsStore,
   users: UserStore,
@@ -21,8 +31,27 @@ export function createAlertsRouter(
   predictions: PredictionsStore,
 ) {
   const router = Router();
+  // Mission 24C (M24A-07) : chaque consultation de la liste peut lire toute la collection
+  // (recherche) et compte les résultats. Limite par compte authentifié, largement au-dessus d'un
+  // usage normal de l'interface (un appel par changement de page ou de filtre).
+  const listRateLimit = rateLimit({
+    windowMs: 60 * 1000,
+    limit: ALERTS_LIST_REQUESTS_PER_MINUTE,
+    keyGenerator: (_req, res) => `user:${String(res.locals.currentUser?.id ?? 'unknown')}`,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: { error: { code: 'ALERTS_RATE_LIMITED', message: 'Trop de consultations des alertes. Réessaie dans une minute.' } },
+    handler: (req, res, _next, options) => {
+      logSecurityEvent('alerts.rate_limited', {
+        level: 'warn',
+        ...requestContext(req),
+        ...(res.locals.currentUser ? { userId: res.locals.currentUser.id } : {}),
+      });
+      res.status(options.statusCode).json(options.message);
+    },
+  });
 
-  router.get('/', requireAuthentication(users), async (req, res, next) => {
+  router.get('/', requireAuthentication(users), listRateLimit, async (req, res, next) => {
     const parsed = alertsListQuerySchema.safeParse(req.query);
     if (!parsed.success) {
       res.status(400).json({
@@ -45,6 +74,12 @@ export function createAlertsRouter(
         })),
       });
     } catch (error) {
+      if (isMaxTimeExpired(error)) {
+        res.status(503).json({
+          error: { code: 'ALERTS_QUERY_TIMEOUT', message: 'La recherche a pris trop de temps : affine les filtres.' },
+        });
+        return;
+      }
       next(error);
     }
   });

@@ -33,6 +33,7 @@ export type SecurityEventName =
   | 'access.forbidden'
   | 'access.csrf_rejected'
   | 'imports.rate_limited'
+  | 'alerts.rate_limited'
   | 'predictions.deleted';
 
 export type SecurityLogFields = {
@@ -104,11 +105,12 @@ export function logSecurityEvent(event: SecurityEventName, fields: SecurityLogFi
   }
 }
 
-/** Contexte réseau d'une requête : adresse (req.ip, qui respecte « trust proxy »), méthode, chemin sans requête. */
+/** Contexte réseau d'une requête : adresse (req.ip, qui respecte « trust proxy »), méthode, chemin demandé sans requête. */
 export function requestContext(req: Request): Pick<SecurityLogFields, 'ip' | 'method' | 'path'> {
   return {
     ...(req.ip ? { ip: req.ip } : {}),
     method: req.method,
-    path: `${req.baseUrl}${req.path}`,
+    // Chemin demandé par le client, sans la chaîne de requête (qui peut contenir des données).
+    path: req.originalUrl.split('?', 1)[0] ?? '',
   };
 }

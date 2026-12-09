@@ -12,7 +12,9 @@ function makeDb() {
     skip: ReturnType<typeof vi.fn>;
     limit: ReturnType<typeof vi.fn>;
     toArray: ReturnType<typeof vi.fn>;
+    maxTimeMS: ReturnType<typeof vi.fn>;
   } = {
+    maxTimeMS: vi.fn(() => listCursor),
     sort: vi.fn(() => listCursor),
     skip: vi.fn(() => listCursor),
     limit: vi.fn(() => listCursor),
