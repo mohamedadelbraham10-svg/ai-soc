@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { ObjectId } from 'mongodb';
 import type { UserStore } from '../../db/users.js';
 import { requireAuthentication, requireRole } from '../../middleware/auth.js';
+import { logSecurityEvent, requestContext } from '../../shared/security-log.js';
 import { predictionIdParamSchema, predictionsListQuerySchema } from './predictions.schemas.js';
 import { PredictionsService } from './predictions.service.js';
 import type { PredictionsStore } from './predictions.types.js';
@@ -80,6 +81,10 @@ export function createPredictionsRouter(predictions: PredictionsStore, users: Us
           });
           return;
         }
+        // Mission 24C (M24A-08) : suppression d'une donnée d'analyse, journalisée.
+        logSecurityEvent('predictions.deleted', {
+          level: 'warn', ...requestContext(req), actorId: deletedById, targetId: params.data.predictionId,
+        });
         res.status(200).json({ prediction: deleted, deleted: true });
       } catch (error) {
         next(error);

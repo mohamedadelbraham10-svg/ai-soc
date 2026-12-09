@@ -1,7 +1,9 @@
+import { createHash } from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 import type { UserStore } from '../db/users.js';
 import { toPublicUser } from '../db/users.js';
 import type { UserRole } from '../db/users.js';
+import { logSecurityEvent, requestContext } from '../shared/security-log.js';
 
 declare global {
   namespace Express {
@@ -9,6 +11,17 @@ declare global {
       currentUser?: ReturnType<typeof toPublicUser>;
     }
   }
+}
+
+/**
+ * Mission 24C (M24A-05) : empreinte courte du hachage du mot de passe, enregistrée dans la session
+ * à la connexion. Quand le mot de passe change (par l'utilisateur ou par un administrateur), le
+ * hachage change : toutes les sessions ouvertes avec l'ancien mot de passe sont refusées, sans
+ * avoir à parcourir le magasin de sessions ni à ajouter un champ aux comptes.
+ * (Le hachage Argon2 est salé ; son empreinte SHA-256 ne permet pas de le retrouver.)
+ */
+export function credentialTagFor(passwordHash: string): string {
+  return createHash('sha256').update(passwordHash).digest('hex').slice(0, 32);
 }
 
 export function requireAuthentication(users: UserStore) {
@@ -23,7 +36,17 @@ export function requireAuthentication(users: UserStore) {
       }
 
       const user = await users.findById(userId);
-      if (!user || !user.active) {
+      // Les sessions créées par la connexion portent toujours credentialTag (sinon l'application
+      // les a déjà refusées, voir enforceSessionLifetime) ; un écart signifie un mot de passe changé.
+      const credentialsChanged = user !== null && req.session.credentialTag !== undefined
+        && req.session.credentialTag !== credentialTagFor(user.passwordHash);
+      if (!user || !user.active || credentialsChanged) {
+        logSecurityEvent('auth.session.revoked', {
+          level: 'warn',
+          ...requestContext(req),
+          userId,
+          reason: !user ? 'account_missing' : !user.active ? 'account_inactive' : 'credentials_changed',
+        });
         req.session.destroy(() => undefined);
         res.status(401).json({
           error: { code: 'UNAUTHENTICATED', message: 'Authentification requise.' },
@@ -40,7 +63,7 @@ export function requireAuthentication(users: UserStore) {
 }
 
 export function requireRole(...allowedRoles: UserRole[]) {
-  return (_req: Request, res: Response, next: NextFunction): void => {
+  return (req: Request, res: Response, next: NextFunction): void => {
     const user = res.locals.currentUser;
     if (!user) {
       res.status(401).json({
@@ -50,6 +73,7 @@ export function requireRole(...allowedRoles: UserRole[]) {
     }
 
     if (!allowedRoles.includes(user.role)) {
+      logSecurityEvent('access.forbidden', { level: 'warn', ...requestContext(req), userId: user.id, role: user.role });
       res.status(403).json({
         error: { code: 'FORBIDDEN', message: 'Rôle insuffisant.' },
       });

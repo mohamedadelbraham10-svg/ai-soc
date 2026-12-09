@@ -41,3 +41,11 @@ export async function updateManagedUser(
   });
   return response.user;
 }
+
+/** Mission 24C (M24A-05) : nouveau mot de passe d'un autre compte ; ses sessions sont fermées. */
+export async function resetManagedUserPassword(userId: string, password: string): Promise<void> {
+  await apiRequest<void>(`/admin/users/${encodeURIComponent(userId)}/password`, {
+    method: 'PUT',
+    body: JSON.stringify({ password }),
+  });
+}

@@ -1,13 +1,14 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { Router, type NextFunction, type Request, type Response } from 'express';
-import rateLimit from 'express-rate-limit';
+import rateLimit, { type Options as RateLimitOptions } from 'express-rate-limit';
 import argon2 from 'argon2';
 import type { UserStore } from '../../db/users.js';
 import { normalizeEmail, toPublicUser } from '../../db/users.js';
-import { requireAuthentication } from '../../middleware/auth.js';
+import { credentialTagFor, requireAuthentication } from '../../middleware/auth.js';
 import { validateBody } from '../../shared/http.js';
-import { loginSchema, type LoginInput } from './auth.schemas.js';
-import { verifyPassword } from './passwords.js';
+import { logSecurityEvent, requestContext } from '../../shared/security-log.js';
+import { changePasswordSchema, loginSchema, type ChangePasswordInput, type LoginInput } from './auth.schemas.js';
+import { hashPassword, verifyPassword } from './passwords.js';
 
 type AuthRouterOptions = {
   users: UserStore;
@@ -22,6 +23,8 @@ type AuthRouterOptions = {
 export const LOGIN_RATE_WINDOW_MS = 15 * 60 * 1000;
 export const DEFAULT_LOGIN_FAILURES_PER_IP = 20;
 export const DEFAULT_LOGIN_FAILURES_PER_ACCOUNT = 5;
+/** Mission 24C (M24A-05) : essais de l'ancien mot de passe tolérés par compte et par fenêtre. */
+export const DEFAULT_PASSWORD_CHANGE_FAILURES = 5;
 
 const cookieName = 'ai-soc.sid';
 const loginRateLimitedMessage = {
@@ -60,6 +63,36 @@ function saveSession(req: Request): Promise<void> {
   });
 }
 
+/**
+ * Mission 24C (M24A-05) : nouvelle session pour cet utilisateur, avec la date d'authentification
+ * (durée maximale absolue) et l'empreinte du mot de passe (révocation après un changement).
+ */
+async function openAuthenticatedSession(req: Request, userId: string, passwordHash: string): Promise<void> {
+  await regenerateSession(req);
+  req.session.userId = userId;
+  req.session.authenticatedAt = Date.now();
+  req.session.credentialTag = credentialTagFor(passwordHash);
+  await saveSession(req);
+}
+
+/** Réponse 429 d'un limiteur, précédée d'une ligne de journal de sécurité. */
+function rateLimitedHandler(event: 'auth.login.rate_limited' | 'auth.password.rate_limited', scope: 'ip' | 'account') {
+  return (req: Request, res: Response, _next: NextFunction, options: RateLimitOptions): void => {
+    const body = req.body as Partial<LoginInput> | undefined;
+    logSecurityEvent(event, {
+      level: 'warn',
+      ...requestContext(req),
+      scope,
+      // L'email n'est validé qu'avant le limiteur par compte ; le limiteur par IP ne le lit pas.
+      ...(event === 'auth.login.rate_limited' && scope === 'account' && typeof body?.email === 'string'
+        ? { email: normalizeEmail(body.email) }
+        : {}),
+      ...(res.locals.currentUser ? { userId: res.locals.currentUser.id } : {}),
+    });
+    res.status(options.statusCode).json(options.message);
+  };
+}
+
 function destroySession(req: Request): Promise<void> {
   return new Promise((resolve, reject) => {
     req.session.destroy((error) => (error ? reject(error) : resolve()));
@@ -83,6 +116,7 @@ export function createAuthRouter({
     standardHeaders: 'draft-8',
     legacyHeaders: false,
     message: loginRateLimitedMessage,
+    handler: rateLimitedHandler('auth.login.rate_limited', 'ip'),
   });
   // Protection d'un compte ciblé : les échecs sont comptés par compte, quelle que soit l'adresse
   // IP. Pendant le blocage, même le bon mot de passe est refusé (sinon la force brute continuerait).
@@ -94,6 +128,19 @@ export function createAuthRouter({
     legacyHeaders: false,
     keyGenerator: (req) => accountRateLimitKey((req.body as LoginInput).email),
     message: loginRateLimitedMessage,
+    handler: rateLimitedHandler('auth.login.rate_limited', 'account'),
+  });
+  // Mission 24C (M24A-05) : essais de l'ancien mot de passe, comptés par compte authentifié.
+  // Seuls les échecs comptent ; pendant le blocage, même le bon ancien mot de passe est refusé.
+  const passwordChangeLimiter = rateLimit({
+    windowMs: LOGIN_RATE_WINDOW_MS,
+    limit: DEFAULT_PASSWORD_CHANGE_FAILURES,
+    skipSuccessfulRequests: true,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    keyGenerator: (_req, res) => `user:${String(res.locals.currentUser?.id ?? 'unknown')}`,
+    message: { error: { code: 'PASSWORD_RATE_LIMITED', message: 'Trop de tentatives. Réessaie plus tard.' } },
+    handler: rateLimitedHandler('auth.password.rate_limited', 'account'),
   });
 
   // Mission 24C (M24A-03) : en production, le cookie de session est « Secure ». Si la requête
@@ -101,6 +148,7 @@ export function createAuthRouter({
   // recevrait jamais le cookie : on refuse avant de créer la moindre session (pas d'orpheline).
   const requireSecureLogin = (req: Request, res: Response, next: NextFunction): void => {
     if (isProduction && !req.secure) {
+      logSecurityEvent('auth.login.https_required', { level: 'warn', ...requestContext(req) });
       res.status(403).json({
         error: { code: 'HTTPS_REQUIRED', message: 'La connexion exige HTTPS.' },
       });
@@ -116,6 +164,15 @@ export function createAuthRouter({
 
       if (!user || !user.active) {
         await verifyPassword(await getDummyPasswordHash(), password);
+        // Mission 24C (M24A-08) : le motif n'est écrit que dans le journal du serveur ; la réponse
+        // au client reste identique dans tous les cas.
+        logSecurityEvent('auth.login.failure', {
+          level: 'warn',
+          ...requestContext(req),
+          email: normalizeEmail(email),
+          reason: user ? 'inactive_account' : 'unknown_account',
+          ...(user ? { userId: user._id.toHexString() } : {}),
+        });
         res.status(401).json({
           error: { code: 'INVALID_CREDENTIALS', message: 'Email ou mot de passe invalide.' },
         });
@@ -124,16 +181,22 @@ export function createAuthRouter({
 
       const passwordIsValid = await verifyPassword(user.passwordHash, password);
       if (!passwordIsValid) {
+        logSecurityEvent('auth.login.failure', {
+          level: 'warn',
+          ...requestContext(req),
+          email: user.emailNormalized,
+          userId: user._id.toHexString(),
+          reason: 'invalid_password',
+        });
         res.status(401).json({
           error: { code: 'INVALID_CREDENTIALS', message: 'Email ou mot de passe invalide.' },
         });
         return;
       }
 
-      await regenerateSession(req);
-      req.session.userId = user._id.toHexString();
-      await saveSession(req);
+      await openAuthenticatedSession(req, user._id.toHexString(), user.passwordHash);
       await users.touchLastLogin(user._id);
+      logSecurityEvent('auth.login.success', { level: 'info', ...requestContext(req), userId: user._id.toHexString(), role: user.role });
 
       res.setHeader('Cache-Control', 'no-store');
       res.status(200).json({ user: toPublicUser(user) });
@@ -149,7 +212,9 @@ export function createAuthRouter({
 
   router.post('/logout', requireAuthentication(users), async (req, res, next) => {
     try {
+      const userId = res.locals.currentUser?.id;
       await destroySession(req);
+      logSecurityEvent('auth.logout', { level: 'info', ...requestContext(req), ...(userId ? { userId } : {}) });
       res.clearCookie(cookieName, {
         httpOnly: true,
         secure: isProduction,
@@ -161,6 +226,55 @@ export function createAuthRouter({
       next(error);
     }
   });
+
+  /**
+   * Mission 24C (M24A-05) : changement de mot de passe par l'utilisateur connecté. L'ancien mot de
+   * passe est exigé. En cas de succès, la session courante est régénérée avec la nouvelle
+   * empreinte ; toutes les autres sessions de ce compte deviennent invalides.
+   */
+  router.post(
+    '/password',
+    requireAuthentication(users),
+    passwordChangeLimiter,
+    validateBody(changePasswordSchema),
+    async (req, res, next) => {
+      try {
+        const { currentPassword, newPassword } = req.body as ChangePasswordInput;
+        const userId = res.locals.currentUser!.id;
+        const user = await users.findById(userId);
+        if (!user || !users.updatePassword) throw new Error('Password update unavailable');
+
+        if (!(await verifyPassword(user.passwordHash, currentPassword))) {
+          logSecurityEvent('auth.password.change_failed', { level: 'warn', ...requestContext(req), userId, reason: 'invalid_current_password' });
+          res.status(400).json({
+            error: { code: 'INVALID_CURRENT_PASSWORD', message: 'Le mot de passe actuel est incorrect.' },
+          });
+          return;
+        }
+        if (newPassword === currentPassword) {
+          logSecurityEvent('auth.password.change_failed', { level: 'warn', ...requestContext(req), userId, reason: 'password_reused' });
+          res.status(400).json({
+            error: { code: 'PASSWORD_REUSED', message: 'Le nouveau mot de passe doit être différent de l’actuel.' },
+          });
+          return;
+        }
+
+        const newHash = await hashPassword(newPassword);
+        if (!(await users.updatePassword(userId, newHash, user.passwordHash))) {
+          // Le mot de passe a été changé entre-temps (autre session, administrateur).
+          res.status(409).json({
+            error: { code: 'PASSWORD_CHANGED_CONCURRENTLY', message: 'Le mot de passe a été modifié entre-temps. Reconnecte-toi.' },
+          });
+          return;
+        }
+        await openAuthenticatedSession(req, userId, newHash);
+        logSecurityEvent('auth.password.changed', { level: 'info', ...requestContext(req), userId });
+        res.status(204).end();
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
 
   return router;
 }

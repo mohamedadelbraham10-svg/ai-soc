@@ -2,8 +2,17 @@ import { createHmac } from 'node:crypto';
 import MongoStore from 'connect-mongo';
 import session from 'express-session';
 import type { Store } from 'express-session';
+import type { RequestHandler } from 'express';
 import type { AppConfig } from '../config/env.js';
 import type { MongoClient } from 'mongodb';
+import { logSecurityEvent, requestContext } from '../shared/security-log.js';
+
+/**
+ * Mission 24C (M24A-05) : durée maximale absolue d'une session authentifiée. L'expiration après
+ * 30 minutes d'inactivité (cookie « rolling ») est conservée ; cette borne s'y ajoute, pour qu'une
+ * session volée et sollicitée en continu ne reste pas valide indéfiniment.
+ */
+export const SESSION_ABSOLUTE_MAX_AGE_MS = 8 * 60 * 60 * 1000;
 
 export function createSessionMiddleware(
   client: MongoClient | undefined,
@@ -47,4 +56,33 @@ export function createMongoSessionStore(client: MongoClient, config: AppConfig, 
 
 export function hashSessionStoreId(sessionId: string, key: string): string {
   return createHmac('sha256', key).update(sessionId).digest('hex');
+}
+
+/**
+ * Mission 24C (M24A-05) : refuse une session authentifiée trop ancienne, ou créée avant ce
+ * correctif (sans date d'authentification ni empreinte du mot de passe). La session est
+ * régénérée vide (l'ancienne est supprimée du magasin) : les routes protégées répondent ensuite
+ * 401, et une nouvelle connexion reste possible avec le même cookie.
+ */
+export function enforceSessionLifetime(absoluteMaxAgeMs = SESSION_ABSOLUTE_MAX_AGE_MS): RequestHandler {
+  return (req, _res, next) => {
+    const userId = req.session?.userId;
+    if (!userId) {
+      next();
+      return;
+    }
+    const { authenticatedAt, credentialTag } = req.session;
+    const legacy = typeof authenticatedAt !== 'number' || typeof credentialTag !== 'string';
+    if (!legacy && Date.now() - authenticatedAt < absoluteMaxAgeMs) {
+      next();
+      return;
+    }
+    logSecurityEvent('auth.session.expired', {
+      level: 'info',
+      ...requestContext(req),
+      userId,
+      reason: legacy ? 'legacy_session' : 'absolute_lifetime',
+    });
+    req.session.regenerate((error) => next(error));
+  };
 }

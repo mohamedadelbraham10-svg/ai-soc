@@ -47,6 +47,12 @@ export interface UserStore {
   }): Promise<PublicUser>;
   updateRole?(id: string, role: UserRole): Promise<PublicUser | null>;
   setActive?(id: string, active: boolean): Promise<PublicUser | null>;
+  /**
+   * Mission 24C (M24A-05) : remplace le hachage du mot de passe. Avec `expectedCurrentHash`, la
+   * mise à jour n'a lieu que si le hachage n'a pas changé entre-temps (pas d'écrasement entre deux
+   * changements simultanés). Renvoie false si le compte est introuvable ou le hachage différent.
+   */
+  updatePassword?(id: string, passwordHash: string, expectedCurrentHash?: string): Promise<boolean>;
 }
 
 export class UserRepository implements UserStore {
@@ -171,6 +177,15 @@ export class UserRepository implements UserStore {
     if (removesActiveAdmin) await this.ensureAnActiveAdminRemains(userId);
     const updated = await this.collection.findOne({ _id: userId });
     return updated ? toPublicUserDetails(updated) : null;
+  }
+
+  async updatePassword(id: string, passwordHash: string, expectedCurrentHash?: string): Promise<boolean> {
+    if (!ObjectId.isValid(id)) return false;
+    const filter = expectedCurrentHash === undefined
+      ? { _id: new ObjectId(id) }
+      : { _id: new ObjectId(id), passwordHash: expectedCurrentHash };
+    const result = await this.collection.updateOne(filter, { $set: { passwordHash, updatedAt: new Date() } });
+    return result.matchedCount === 1;
   }
 
   /**

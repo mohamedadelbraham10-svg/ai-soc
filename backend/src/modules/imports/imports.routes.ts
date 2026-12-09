@@ -6,6 +6,7 @@ import type { Readable } from 'node:stream';
 import { z } from 'zod';
 import type { UserStore } from '../../db/users.js';
 import { requireAuthentication, requireRole } from '../../middleware/auth.js';
+import { logSecurityEvent, requestContext } from '../../shared/security-log.js';
 import { ImportProcessingError } from './import-error.js';
 import { importLimits } from './import-limits.js';
 import {
@@ -35,6 +36,15 @@ export function createImportsRouter(repository: ImportsRepository, users: UserSt
     standardHeaders: 'draft-8',
     legacyHeaders: false,
     message: { error: { code: 'IMPORT_RATE_LIMITED', message: 'Trop d’imports. Réessaie plus tard.' } },
+    handler: (req, res, _next, options) => {
+      // Mission 24C (M24A-08) : blocage journalisé.
+      logSecurityEvent('imports.rate_limited', {
+        level: 'warn',
+        ...requestContext(req),
+        ...(res.locals.currentUser ? { userId: res.locals.currentUser.id } : {}),
+      });
+      res.status(options.statusCode).json(options.message);
+    },
   });
 
   router.get('/profiles', requireAuthentication(users), (_req, res) => {

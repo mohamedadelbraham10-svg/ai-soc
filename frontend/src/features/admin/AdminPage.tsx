@@ -1,9 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { ApiError } from '../../lib/api';
+import { useAuth } from '../../lib/auth';
 import {
   createManagedUser,
   fetchManagedUsers,
+  resetManagedUserPassword,
   updateManagedUser,
   type ManagedRole,
   type ManagedUser,
@@ -26,6 +28,8 @@ export default function AdminPage() {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [showForm, setShowForm] = useState(false);
+  const [resetUserId, setResetUserId] = useState<string | null>(null);
+  const { user: currentUser } = useAuth();
 
   /** Rechargement explicite (après une création), déclenché par une action de l'utilisateur. */
   async function loadUsers() {
@@ -100,6 +104,27 @@ export default function AdminPage() {
       setSuccess(updated.active ? 'Compte activé.' : 'Compte désactivé.');
     } catch (requestError) {
       setError(requestError instanceof ApiError ? requestError.message : 'Modification impossible.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  // Mission 24C (M24A-05) : réinitialisation du mot de passe d'un autre compte ; le serveur ferme
+  // toutes ses sessions. Son propre mot de passe se change depuis « Changer mon mot de passe ».
+  async function submitPasswordReset(event: FormEvent<HTMLFormElement>, user: ManagedUser) {
+    event.preventDefault();
+    const formElement = event.currentTarget;
+    const password = String(new FormData(formElement).get('newPassword') ?? '');
+    setSaving(true);
+    setError('');
+    setSuccess('');
+    try {
+      await resetManagedUserPassword(user.id, password);
+      formElement.reset();
+      setResetUserId(null);
+      setSuccess(`Mot de passe réinitialisé pour ${user.displayName}. Ses sessions ont été fermées.`);
+    } catch (requestError) {
+      setError(requestError instanceof ApiError ? requestError.message : 'Réinitialisation impossible.');
     } finally {
       setSaving(false);
     }
@@ -196,6 +221,33 @@ export default function AdminPage() {
                         >
                           {user.active ? 'Désactiver' : 'Activer'}
                         </button>
+                        {user.id !== currentUser?.id && (
+                          <button
+                            className="ml-2 rounded border border-slate-600 px-3 py-1.5 text-xs disabled:opacity-50"
+                            disabled={saving}
+                            onClick={() => setResetUserId((current) => current === user.id ? null : user.id)}
+                            type="button"
+                          >
+                            Réinitialiser le mot de passe
+                          </button>
+                        )}
+                        {resetUserId === user.id && (
+                          <form className="mt-2 flex flex-wrap items-center gap-2" onSubmit={(event) => void submitPasswordReset(event, user)}>
+                            <input
+                              aria-label={`Nouveau mot de passe de ${user.displayName}`}
+                              autoComplete="new-password"
+                              className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1"
+                              maxLength={128}
+                              minLength={12}
+                              name="newPassword"
+                              required
+                              type="password"
+                            />
+                            <button className="rounded bg-cyan-400 px-3 py-1.5 text-xs font-semibold text-slate-950 disabled:opacity-50" disabled={saving} type="submit">
+                              Enregistrer
+                            </button>
+                          </form>
+                        )}
                       </td>
                     </tr>
                   ))}

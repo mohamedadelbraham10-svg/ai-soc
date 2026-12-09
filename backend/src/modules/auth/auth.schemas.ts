@@ -8,3 +8,15 @@ export const loginSchema = z
   .strict();
 
 export type LoginInput = z.infer<typeof loginSchema>;
+
+/** Mission 24C (M24A-05) : même politique qu'à la création d'un compte (12 à 128 caractères). */
+export const newPasswordSchema = z.string().min(12).max(128);
+
+export const changePasswordSchema = z
+  .object({
+    currentPassword: z.string().min(1).max(128),
+    newPassword: newPasswordSchema,
+  })
+  .strict();
+
+export type ChangePasswordInput = z.infer<typeof changePasswordSchema>;

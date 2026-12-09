@@ -10,6 +10,7 @@ import DashboardSummary from './features/dashboard/DashboardSummary';
 import AlertsPage from './features/alerts/AlertsPage';
 import EventDetailPage from './features/events/EventDetailPage';
 import AdminPage from './features/admin/AdminPage';
+import ChangePasswordPage from './features/account/ChangePasswordPage';
 
 function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<SessionUser | null>(null);
@@ -187,6 +188,7 @@ function HomePage() {
           <Link className="text-sm text-cyan-300 underline underline-offset-4" to="/events">Consulter les événements</Link>
           <Link className="text-sm text-cyan-300 underline underline-offset-4" to="/predictions">Consulter les prédictions</Link>
           <Link className="text-sm text-cyan-300 underline underline-offset-4" to="/alerts">Gérer les alertes</Link>
+          <Link className="text-sm text-cyan-300 underline underline-offset-4" to="/account/password">Changer mon mot de passe</Link>
           {user.role === 'admin' && <Link className="text-sm text-cyan-300 underline underline-offset-4" to="/admin">Ouvrir l’espace administrateur</Link>}
         </nav>
         <DashboardSummary />
@@ -229,6 +231,7 @@ function AppRoutes() {
         <Route path="/predictions" element={<PredictionsPage />} />
         <Route path="/alerts/:alertId" element={<AlertsPage />} />
         <Route path="/alerts" element={<AlertsPage />} />
+        <Route path="/account/password" element={<ChangePasswordPage />} />
         <Route element={<RequireAdmin />}>
           <Route path="/admin" element={<AdminPage />} />
         </Route>

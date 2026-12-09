@@ -5,8 +5,8 @@ import type { Store } from 'express-session';
 import type { AppConfig } from './config/env.js';
 import type { UserStore } from './db/users.js';
 import { requireAuthentication } from './middleware/auth.js';
-import { createSessionMiddleware } from './middleware/session.js';
-import { requireSameOrigin } from './middleware/security.js';
+import { createSessionMiddleware, enforceSessionLifetime } from './middleware/session.js';
+import { noStore, requireSameOrigin } from './middleware/security.js';
 import { createAdminRouter } from './modules/admin/admin.routes.js';
 import { createAuthRouter } from './modules/auth/auth.routes.js';
 import { createHealthRouter } from './modules/health/health.routes.js';
@@ -46,6 +46,8 @@ export type AppDependencies = {
   loginLimit?: number;
   accountLoginLimit?: number;
   sessionMaxAgeMs?: number;
+  /** Durée maximale absolue d'une session (Mission 24C, M24A-05) ; 8 heures par défaut. */
+  sessionAbsoluteMaxAgeMs?: number;
 };
 
 export function createApp({
@@ -64,6 +66,7 @@ export function createApp({
   loginLimit,
   accountLoginLimit,
   sessionMaxAgeMs,
+  sessionAbsoluteMaxAgeMs,
 }: AppDependencies): Express {
   const app = express();
 
@@ -75,8 +78,10 @@ export function createApp({
   app.use(helmet());
   app.use(express.json({ limit: '16kb', type: 'application/json' }));
   app.use(createSessionMiddleware(mongoClient, config, sessionMaxAgeMs, sessionStore));
+  app.use(enforceSessionLifetime(sessionAbsoluteMaxAgeMs));
 
   const api = express.Router();
+  api.use(noStore);
   const eventStore = events ?? new EventsRepository(db);
   const predictionStore = predictions ?? new PredictionsRepository(db);
   const analysisReservationStore = analysisReservations ?? new AnalysisReservationsRepository(db);

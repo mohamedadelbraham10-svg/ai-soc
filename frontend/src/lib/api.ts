@@ -31,6 +31,9 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
     method,
     headers,
     credentials: 'same-origin',
+    // Mission 24C (M24A-04) : les réponses de l'API ne sont jamais conservées dans le cache HTTP
+    // du navigateur (l'API envoie aussi Cache-Control: no-store).
+    cache: 'no-store',
   });
 
   if (response.status === 204) return undefined as T;
