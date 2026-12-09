@@ -5,7 +5,9 @@ const environmentSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().min(1).max(65_535).default(3000),
   MONGODB_URI: z.string().default('mongodb://127.0.0.1:27017'),
-  MONGODB_DB: z.string().min(1).default('ai_soc_dev'),
+  // Mission 24 (clôture) : pas de valeur par défaut ici. Le repli sur ai_soc_dev n'existe qu'en
+  // développement (voir resolveMongoDatabase) ; en production et en test, la base est explicite.
+  MONGODB_DB: z.string().trim().min(1).max(63).optional(),
   FRONTEND_ORIGIN: z.url().default('http://localhost:5173'),
   SESSION_SECRET: z.string().min(32),
   SESSION_STORE_HMAC_KEY: z.string().min(32),
@@ -60,8 +62,10 @@ export function readConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
 
   // Mission 24C : en production, l'API (HTTP sur 127.0.0.1) est forcément derrière un proxy HTTPS
   // local, et le service ML doit être authentifié. Sans cela, le démarrage est refusé.
+  // Mission 24 (clôture) : la base MongoDB doit aussi y être désignée explicitement.
   if (values.NODE_ENV === 'production') {
     const missing = [
+      ...(values.MONGODB_DB ? [] : ['MONGODB_DB']),
       ...(values.AI_SOC_TRUST_PROXY === 'loopback' ? [] : ['AI_SOC_TRUST_PROXY=loopback']),
       ...(values.AI_SOC_ML_SHARED_SECRET ? [] : ['AI_SOC_ML_SHARED_SECRET']),
     ];
@@ -74,7 +78,7 @@ export function readConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
     nodeEnv: values.NODE_ENV,
     port: values.PORT,
     mongoUri: values.MONGODB_URI,
-    mongoDb: values.MONGODB_DB,
+    mongoDb: resolveMongoDatabase(values.NODE_ENV, values.MONGODB_DB),
     frontendOrigin: values.FRONTEND_ORIGIN,
     sessionSecret: values.SESSION_SECRET,
     sessionStoreHmacKey: values.SESSION_STORE_HMAC_KEY,
@@ -84,4 +88,18 @@ export function readConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
     ...(values.AI_SOC_ML_SHARED_SECRET ? { mlSharedSecret: values.AI_SOC_ML_SHARED_SECRET } : {}),
     ...(values.AI_SOC_ML_MODEL_SHA256 ? { mlExpectedModelSha256: values.AI_SOC_ML_MODEL_SHA256 } : {}),
   };
+}
+
+/** Base de développement utilisée seulement si MONGODB_DB est absent et NODE_ENV=development. */
+export const DEVELOPMENT_DEFAULT_DATABASE = 'ai_soc_dev';
+
+/**
+ * Mission 24 (clôture) : base MongoDB visée par l'application. Le repli sur ai_soc_dev est
+ * réservé au développement local. En test, aucun repli : une suite ne doit jamais atteindre la
+ * base de développement par défaut. (La production est déjà refusée plus haut sans MONGODB_DB.)
+ */
+function resolveMongoDatabase(nodeEnv: AppConfig['nodeEnv'], configured: string | undefined): string {
+  if (configured) return configured;
+  if (nodeEnv === 'development') return DEVELOPMENT_DEFAULT_DATABASE;
+  throw new Error('Configuration invalide. Obligatoire hors développement : MONGODB_DB');
 }

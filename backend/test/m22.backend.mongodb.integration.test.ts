@@ -120,12 +120,29 @@ testSuite('M22 — backend sur MongoDB réel', () => {
       const others = await db.collection('users').find({ role: 'admin', active: true, _id: { $nin: [first._id, second._id] } }).toArray();
       await db.collection('users').updateMany({ _id: { $in: others.map((o) => o._id) } }, { $set: { active: false } });
       const [firstAgent, secondAgent] = await Promise.all([login(first), login(second)]);
+      const changes = round % 2
+        ? [{ active: false }, { role: 'viewer' }] as const
+        : [{ role: 'analyst' }, { active: false }] as const;
       const responses = await Promise.all([
-        firstAgent.patch(`/api/v1/admin/users/${second._id.toHexString()}`).set(csrfHeaders).send(round % 2 ? { active: false } : { role: 'analyst' }),
-        secondAgent.patch(`/api/v1/admin/users/${first._id.toHexString()}`).set(csrfHeaders).send(round % 2 ? { role: 'viewer' } : { active: false }),
+        firstAgent.patch(`/api/v1/admin/users/${second._id.toHexString()}`).set(csrfHeaders).send(changes[0]),
+        secondAgent.patch(`/api/v1/admin/users/${first._id.toHexString()}`).set(csrfHeaders).send(changes[1]),
       ]);
       serverErrors += responses.filter((response) => response.status >= 500).length;
-      for (const response of responses) expect([200, 409]).toContain(response.status);
+      // Mission 24 (audit M22) : le compte est relu à chaque requête. Si la modification de l'autre
+      // administrateur est enregistrée avant que cette requête soit autorisée, elle est refusée :
+      // 403 s'il vient d'être rétrogradé, 401 s'il vient d'être désactivé. Ces refus sont le
+      // comportement de sécurité attendu ; ils ne sont admis que s'ils s'expliquent exactement
+      // par le succès (200) de la requête concurrente, avec l'opération correspondante.
+      const statuses = responses.map((response) => response.status);
+      for (const [index, status] of statuses.entries()) {
+        expect([200, 401, 403, 409]).toContain(status);
+        if (status === 401 || status === 403) {
+          const other = 1 - index;
+          expect(statuses[other]).toBe(200);
+          expect(status).toBe('active' in changes[other] ? 401 : 403);
+        }
+      }
+      expect(statuses.filter((status) => status === 200).length).toBeLessThanOrEqual(1);
       if (await activeAdminCount([first._id, second._id]) === 0) roundsWithoutAdmin += 1;
       // Fin de manche : ces comptes ne doivent pas servir d'administrateurs aux manches suivantes.
       await db.collection('users').updateMany({ _id: { $in: [first._id, second._id] } }, { $set: { active: false } });

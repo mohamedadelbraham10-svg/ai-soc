@@ -243,7 +243,8 @@ describe('Mission 24C — configuration (AI_SOC_TRUST_PROXY, AI_SOC_ML_SHARED_SE
       .toThrow('AI_SOC_TRUST_PROXY=loopback');
     expect(() => readConfig({ ...base, NODE_ENV: 'production', AI_SOC_TRUST_PROXY: 'loopback' }))
       .toThrow('AI_SOC_ML_SHARED_SECRET');
-    const config = readConfig({ ...base, NODE_ENV: 'production', AI_SOC_TRUST_PROXY: 'loopback', AI_SOC_ML_SHARED_SECRET: sharedSecret });
+    // Depuis la clôture de la Mission 24, MONGODB_DB est aussi obligatoire en production.
+    const config = readConfig({ ...base, NODE_ENV: 'production', MONGODB_DB: 'ai_soc_prod', AI_SOC_TRUST_PROXY: 'loopback', AI_SOC_ML_SHARED_SECRET: sharedSecret });
     expect(config.trustProxy).toBe('loopback');
     expect(config.mlSharedSecret).toBe(sharedSecret);
   });
