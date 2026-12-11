@@ -1,8 +1,11 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import AppLayout from './components/AppLayout';
 import { BrandMark, FullPageStatus } from './components/ui';
-import { ApiError, apiRequest } from './lib/api';
+import { RetryIcon } from './components/icons';
+import { Notice } from './components/states';
+import { buttonSecondarySmall } from './components/styles';
+import { ApiError, apiRequest, isServerUnreachable, setSessionExpiredHandler } from './lib/api';
 import { AuthContext, useAuth, type SessionUser } from './lib/auth';
 import ImportsPage from './features/imports/ImportsPage';
 import EventsPage from './features/events/EventsPage';
@@ -17,6 +20,19 @@ import ChangePasswordPage from './features/account/ChangePasswordPage';
 function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<SessionUser | null>(null);
   const [loading, setLoading] = useState(true);
+  const [sessionExpired, setSessionExpired] = useState(false);
+  const [serverUnreachable, setServerUnreachable] = useState(false);
+
+  const refreshSession = useCallback(async () => {
+    try {
+      const { user: sessionUser } = await apiRequest<{ user: SessionUser }>('/auth/me');
+      setUser(sessionUser);
+      setServerUnreachable(false);
+    } catch (error) {
+      setUser(null);
+      setServerUnreachable(isServerUnreachable(error));
+    }
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -24,8 +40,10 @@ function AuthProvider({ children }: { children: ReactNode }) {
       .then(({ user: sessionUser }) => {
         if (active) setUser(sessionUser);
       })
-      .catch(() => {
-        if (active) setUser(null);
+      .catch((error: unknown) => {
+        if (!active) return;
+        setUser(null);
+        setServerUnreachable(isServerUnreachable(error));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -36,11 +54,25 @@ function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  // Expiration de session : actif uniquement pendant qu'un utilisateur est connecté. La session
+  // locale est fermée une seule fois ; RequireSession renvoie alors vers /login, page qui
+  // n'appelle aucune route protégée (pas de boucle de redirection).
+  useEffect(() => {
+    if (!user) return undefined;
+    setSessionExpiredHandler(() => {
+      setSessionExpired(true);
+      setUser(null);
+    });
+    return () => setSessionExpiredHandler(null);
+  }, [user]);
+
   async function login(email: string, password: string) {
     const response = await apiRequest<{ user: SessionUser }>('/auth/login', {
       method: 'POST',
       body: JSON.stringify({ email, password }),
     });
+    setSessionExpired(false);
+    setServerUnreachable(false);
     setUser(response.user);
   }
 
@@ -48,24 +80,75 @@ function AuthProvider({ children }: { children: ReactNode }) {
     try {
       await apiRequest<void>('/auth/logout', { method: 'POST' });
     } finally {
+      setSessionExpired(false);
       setUser(null);
     }
   }
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, logout }}>
+    <AuthContext.Provider value={{ user, loading, login, logout, sessionExpired, serverUnreachable, refreshSession }}>
       {children}
     </AuthContext.Provider>
   );
 }
 
+type HealthCheck = 'checking' | 'down' | 'up';
+
+/**
+ * Bandeau de disponibilité de l'écran de connexion. Affiché seulement quand le serveur n'a pas pu
+ * être joint ; son contenu reflète exclusivement le résultat réel de GET /api/v1/health
+ * (backend et MongoDB — le service ML n'est pas vérifié par cette route).
+ */
+function ServerUnreachableBanner({ onRecovered }: { onRecovered: () => void }) {
+  const [check, setCheck] = useState<HealthCheck>('checking');
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    apiRequest<{ status?: string }>('/health')
+      .then((result) => {
+        if (!active) return;
+        const up = result?.status === 'ok';
+        setCheck(up ? 'up' : 'down');
+        if (up) onRecovered();
+      })
+      .catch(() => {
+        if (active) setCheck('down');
+      });
+    return () => { active = false; };
+  }, [attempt, onRecovered]);
+
+  if (check === 'up') return null;
+  return (
+    <Notice
+      action={check === 'down' && (
+        <button className={buttonSecondarySmall} onClick={() => { setCheck('checking'); setAttempt((value) => value + 1); }} type="button">
+          <RetryIcon className="h-3.5 w-3.5" />
+          Réessayer
+        </button>
+      )}
+      className="mt-6"
+      tone="warning"
+    >
+      {check === 'checking'
+        ? 'Vérification de la disponibilité du serveur…'
+        : <><strong className="font-semibold">Serveur AI-SOC injoignable.</strong> La vérification du backend et de la base de données a échoué. Démarrez le backend, puis réessayez.</>}
+    </Notice>
+  );
+}
+
 function LoginPage() {
-  const { user, login, loading } = useAuth();
+  const { user, login, loading, sessionExpired, serverUnreachable, refreshSession } = useAuth();
   const navigate = useNavigate();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [loginUnreachable, setLoginUnreachable] = useState(false);
+  const recovered = useCallback(() => {
+    setLoginUnreachable(false);
+    if (serverUnreachable) void refreshSession();
+  }, [serverUnreachable, refreshSession]);
 
   if (loading) return <FullPageStatus>Chargement de la session…</FullPageStatus>;
   if (user) return <Navigate to="/" replace />;
@@ -78,11 +161,16 @@ function LoginPage() {
       await login(email, password);
       navigate('/', { replace: true });
     } catch (requestError) {
-      setError(
-        requestError instanceof ApiError
-          ? requestError.message
-          : 'Connexion impossible. Réessaie.',
-      );
+      // Serveur injoignable : le bandeau de disponibilité l'explique (pas de message en double).
+      if (isServerUnreachable(requestError)) {
+        setLoginUnreachable(true);
+      } else {
+        setError(
+          requestError instanceof ApiError
+            ? requestError.message
+            : 'Connexion impossible. Réessayez.',
+        );
+      }
     } finally {
       setSubmitting(false);
     }
@@ -96,6 +184,10 @@ function LoginPage() {
         <section className="animate-rise relative mt-8 surface p-8 shadow-2xl shadow-black/40 before:pointer-events-none before:absolute before:inset-x-8 before:-top-px before:h-px before:bg-gradient-to-r before:from-transparent before:via-cyan-300/70 before:to-transparent">
           <h1 className="text-2xl font-bold tracking-tight text-white">Connexion</h1>
           <p className="mt-2 text-sm text-slate-400">Accès réservé aux comptes créés par l’administrateur.</p>
+          {sessionExpired && (
+            <Notice className="mt-6" tone="info">Votre session a expiré. Reconnectez-vous pour continuer.</Notice>
+          )}
+          {(serverUnreachable || loginUnreachable) && <ServerUnreachableBanner key={String(loginUnreachable)} onRecovered={recovered} />}
 
           <form className="mt-8 space-y-5" onSubmit={handleSubmit}>
             <label className="block text-sm font-medium" htmlFor="email">
@@ -137,7 +229,7 @@ function LoginPage() {
             </button>
           </form>
         </section>
-        <p className="mt-6 text-center text-xs text-slate-500">Plateforme d’analyse des flux réseau · usage local</p>
+        <p className="mt-6 text-center text-xs text-slate-400">Plateforme d’analyse des flux réseau · usage local</p>
       </div>
     </main>
   );
@@ -153,7 +245,8 @@ function RequireSession() {
 
 function RequireAdmin() {
   const { user } = useAuth();
-  if (user?.role !== 'admin') return <Navigate to="/" replace />;
+  // La règle d'accès est inchangée (redirection) ; le tableau de bord explique désormais pourquoi.
+  if (user?.role !== 'admin') return <Navigate to="/" replace state={{ accessDenied: 'Utilisateurs' }} />;
   return <Outlet />;
 }
 

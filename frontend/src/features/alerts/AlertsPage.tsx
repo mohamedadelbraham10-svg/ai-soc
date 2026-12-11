@@ -26,17 +26,16 @@ import {
   type AlertRecord,
   type AlertStatus,
 } from './alertsApi';
-import { buttonPrimary, buttonSecondary, buttonWarning, inputClass, labelClass, tableClass, tableHeadRowClass, tableRowClass, thClass } from '../../components/styles';
+import { buttonPrimary, buttonSecondary, buttonWarning, inputClass, labelClass, sectionTitleClass, tableClass, tableHeadRowClass, tableRowClass, tableScrollClass, thClass } from '../../components/styles';
+import { EmptyState, ErrorState, LoadingState, Notice } from '../../components/states';
+import { AlertIcon } from '../../components/icons';
+import { formatDateTime, formatDateTimePrecise, formatInteger } from '../../lib/format';
 import { AlertPriorityBadge, AlertStatusBadge, PredictionResultBadge } from '../../components/badges';
 import { alertPriorityLabels, alertStatusLabels } from '../../lib/labels';
 
 const panelClass = 'surface p-5';
 const statusLabels = alertStatusLabels;
 const priorityLabels = alertPriorityLabels;
-
-function formatDate(value: string): string {
-  return new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'medium' }).format(new Date(value));
-}
 
 function errorMessage(error: unknown): string {
   return error instanceof ApiError ? error.message : 'Une erreur est survenue pendant la requête.';
@@ -63,7 +62,9 @@ function AlertListPage() {
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [applied, setApplied] = useState({ search: '', status: '', priority: '', assignedTo: '', from: '', to: '' });
-  const queryKey = JSON.stringify([page, applied]);
+  const [reloadKey, setReloadKey] = useState(0);
+  const queryKey = JSON.stringify([page, applied, reloadKey]);
+  const filtersApplied = Object.values(applied).some(Boolean);
   const loading = loadedQuery !== queryKey;
 
   useEffect(() => {
@@ -148,16 +149,18 @@ function AlertListPage() {
         </label>
         <div className="flex items-end gap-3 sm:col-span-2 lg:col-span-3">
           <button className={buttonPrimary} type="submit">Appliquer les filtres</button>
-          <span className="text-sm text-slate-400">{total} alerte(s)</span>
+          <span className="text-sm text-slate-400">{formatInteger(total)} alerte(s)</span>
         </div>
       </form>
 
       <section aria-label="Liste des alertes" className={`${panelClass} mt-5`}>
-        {loading && <p className="text-sm text-slate-400" role="status">Chargement des alertes…</p>}
-        {!loading && error && <p className="text-sm text-rose-300" role="alert">{error}</p>}
-        {!loading && !error && items.length === 0 && <p className="text-sm text-slate-400">Aucune alerte ne correspond aux filtres.</p>}
+        {loading && <LoadingState>Chargement des alertes…</LoadingState>}
+        {!loading && error && <ErrorState onRetry={() => setReloadKey((key) => key + 1)}>{error}</ErrorState>}
+        {!loading && !error && items.length === 0 && (filtersApplied
+          ? <EmptyState icon={AlertIcon} title="Aucune alerte ne correspond aux filtres.">Élargissez la période ou retirez un filtre pour voir davantage d’alertes.</EmptyState>
+          : <EmptyState icon={AlertIcon} title="Aucune alerte enregistrée.">Une alerte est créée lorsqu’une analyse produit un signal d’anomalie.</EmptyState>)}
         {!loading && !error && items.length > 0 && (
-          <div className="overflow-x-auto">
+          <div className={tableScrollClass}>
             <table aria-label="Liste des alertes" className={`${tableClass} min-w-[850px]`}>
               <thead><tr className={tableHeadRowClass}>
                 <th className={thClass} scope="col">Référence</th><th className={thClass} scope="col">Titre</th>
@@ -170,7 +173,7 @@ function AlertListPage() {
                   <tr className={tableRowClass} key={alert.id}>
                     <td className="px-3 py-3 font-mono text-xs text-slate-400">{alert.id.slice(-8)}</td>
                     <td className="px-3 py-3 text-slate-200">{alert.title}</td>
-                    <td className="whitespace-nowrap px-3 py-3 text-slate-300">{formatDate(alert.createdAt)}</td>
+                    <td className="whitespace-nowrap px-3 py-3 text-slate-300">{formatDateTime(alert.createdAt)}</td>
                     <td className="px-3 py-3"><AlertPriorityBadge priority={alert.priority} /></td>
                     <td className="px-3 py-3"><AlertStatusBadge status={alert.status} /></td>
                     <td className="px-3 py-3 text-slate-300">{alert.assignedTo ? namesById.get(alert.assignedTo) ?? 'Compte indisponible' : 'Non affectée'}</td>
@@ -187,7 +190,7 @@ function AlertListPage() {
           <button className={buttonSecondary} disabled={!hasNextAlertsPage(page, totalPages) || loading} onClick={() => setPage((value) => value + 1)} type="button">Suivant</button>
         </div>
         {totalPages > ALERTS_MAX_PAGE && page >= ALERTS_MAX_PAGE && (
-          <p className="mt-2 text-sm text-amber-300" role="status">Les {ALERTS_MAX_PAGE} premières pages seulement sont consultables : affine les filtres (dates, statut, priorité) pour voir les alertes plus anciennes.</p>
+          <Notice className="mt-3" tone="warning">Les {ALERTS_MAX_PAGE} premières pages seulement sont consultables : affinez les filtres (dates, statut, priorité) pour voir les alertes plus anciennes.</Notice>
         )}
       </section>
     </div>
@@ -209,6 +212,7 @@ function AlertDetailPage({ alertId }: { alertId: string }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
   const canEdit = user?.role === 'admin' || user?.role === 'analyst';
   const loading = loadedAlertId !== alertId;
 
@@ -243,7 +247,13 @@ function AlertDetailPage({ alertId }: { alertId: string }) {
         setLoadedAlertId(alertId);
       });
     return () => { active = false; };
-  }, [alertId]);
+  }, [alertId, reloadKey]);
+
+  function retryLoad() {
+    setLoadedAlertId('');
+    setError('');
+    setReloadKey((key) => key + 1);
+  }
 
   async function saveStatus() {
     if (!alert) return;
@@ -321,11 +331,11 @@ function AlertDetailPage({ alertId }: { alertId: string }) {
     }
   }
 
-  if (loading) return <div className="mx-auto max-w-5xl"><p className="text-sm text-slate-400" role="status">Chargement de l’alerte…</p></div>;
+  if (loading) return <div className="mx-auto max-w-5xl"><LoadingState>Chargement de l’alerte…</LoadingState></div>;
   if (!alert) {
     return <div className="mx-auto max-w-5xl">
       <BackLink to="/alerts">Retour aux alertes</BackLink>
-      {error && <p className="mt-5 text-rose-300" role="alert">{error}</p>}
+      {error && <ErrorState className="mt-5" onRetry={retryLoad}>{error}</ErrorState>}
     </div>;
   }
   const assigneeName = assignees.find((item) => item.id === alert.assignedTo)?.displayName ?? 'Non affectée';
@@ -341,30 +351,30 @@ function AlertDetailPage({ alertId }: { alertId: string }) {
       <PageHeader
         actions={<><AlertStatusBadge size="md" status={alert.status} /><AlertPriorityBadge priority={alert.priority} size="md" withPrefix /></>}
         back={{ to: '/alerts', label: 'Retour aux alertes' }}
-        description={<p className="font-mono text-xs">{alert.id} · {formatDate(alert.createdAt)}</p>}
+        description={<p className="font-mono text-xs">{alert.id} · {formatDateTimePrecise(alert.createdAt)}</p>}
         eyebrow="Dossier d’alerte"
         title={alert.title}
       />
-      {error && <p className="mt-4 text-sm text-rose-300" role="alert">{error}</p>}
-      {success && <p className="mt-4 text-sm text-emerald-300" role="status">{success}</p>}
+      {error && <Notice className="mt-4" tone="error">{error}</Notice>}
+      {success && <Notice className="mt-4" tone="success">{success}</Notice>}
       <p className={`${panelClass} mt-5 text-sm leading-6 text-slate-300`}>{alert.description}</p>
 
       <div className="mt-5 grid gap-5 lg:grid-cols-2">
         <section aria-labelledby="alert-flow-heading" className={panelClass}>
-          <h2 className="font-semibold" id="alert-flow-heading">Flux concerné</h2>
+          <h2 className={sectionTitleClass} id="alert-flow-heading">Flux concerné</h2>
           <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
             <Detail label="Événement"><Link className="break-all text-cyan-300 underline" to={`/events?eventId=${encodeURIComponent(alert.eventId)}`}>{alert.eventId}</Link></Detail>
             <Detail label="Protocole">{event?.protocol ?? 'Non enregistré'}</Detail>
             <Detail label="Source">{event?.source ? `${event.source.ip}${event.source.port === undefined ? '' : `:${event.source.port}`}` : 'Non enregistrée'}</Detail>
             <Detail label="Destination">{event?.destination ? `${event.destination.ip}${event.destination.port === undefined ? '' : `:${event.destination.port}`}` : 'Non enregistrée'}</Detail>
-            <Detail label="Paquets">{event?.flow?.packets ?? 'Non enregistré'}</Detail>
-            <Detail label="Octets">{event?.flow?.bytes ?? 'Non enregistré'}</Detail>
+            <Detail label="Paquets">{typeof event?.flow?.packets === 'number' ? formatInteger(event.flow.packets) : 'Non enregistré'}</Detail>
+            <Detail label="Octets">{typeof event?.flow?.bytes === 'number' ? formatInteger(event.flow.bytes) : 'Non enregistré'}</Detail>
             <Detail label="Durée (ms)">{event?.flow?.durationMs ?? 'Non enregistrée'}</Detail>
-            <Detail label="Observé le">{event ? formatDate(event.observedAt) : 'Non enregistré'}</Detail>
+            <Detail label="Observé le">{event ? formatDateTimePrecise(event.observedAt) : 'Non enregistré'}</Detail>
           </dl>
         </section>
         <section aria-labelledby="alert-prediction-heading" className={panelClass}>
-          <h2 className="font-semibold" id="alert-prediction-heading">Prédiction associée</h2>
+          <h2 className={sectionTitleClass} id="alert-prediction-heading">Prédiction associée</h2>
           <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
             <Detail label="Identifiant"><Link className="break-all text-cyan-300 underline" to={`/predictions/${encodeURIComponent(alert.predictionId)}`}>{alert.predictionId}</Link></Detail>
             <Detail label="Résultat">{prediction ? <PredictionResultBadge anomaly={prediction.result.anomaly} /> : 'Indisponible'}</Detail>
@@ -372,21 +382,21 @@ function AlertDetailPage({ alertId }: { alertId: string }) {
             <Detail label="Seuil utilisé">{alert.threshold}</Detail>
             <Detail label="Modèle">{prediction ? `${prediction.model} · ${prediction.modelVersion}` : 'Non enregistré'}</Detail>
             <Detail label="Analyste responsable">{assigneeName}</Detail>
-            <Detail label="Affectée le">{alert.assignedAt ? formatDate(alert.assignedAt) : 'Non affectée'}</Detail>
-            <Detail label="Dernière modification">{formatDate(alert.updatedAt)}</Detail>
+            <Detail label="Affectée le">{alert.assignedAt ? formatDateTimePrecise(alert.assignedAt) : 'Non affectée'}</Detail>
+            <Detail label="Dernière modification">{formatDateTimePrecise(alert.updatedAt)}</Detail>
           </dl>
         </section>
       </div>
 
       {canEdit && !mayModify && (
-        <p className={`${panelClass} mt-5 text-sm text-amber-300`} role="status">
+        <Notice className="mt-5" tone="warning">
           Cette alerte est affectée à {assignees.find((item) => item.id === alert.assignedTo)?.displayName ?? 'un autre compte'} : seuls cet analyste et les administrateurs peuvent en changer le statut ou l’affectation. Vous pouvez la commenter.
-        </p>
+        </Notice>
       )}
 
       {mayModify && (
         <section aria-labelledby="alert-actions-heading" className={`${panelClass} mt-5`}>
-          <h2 className="font-semibold" id="alert-actions-heading">Actions analyste</h2>
+          <h2 className={sectionTitleClass} id="alert-actions-heading">Actions analyste</h2>
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
             <div>
               <label className="block text-sm text-slate-300">Statut
@@ -443,23 +453,23 @@ function AlertDetailPage({ alertId }: { alertId: string }) {
       )}
 
       <section aria-labelledby="alert-comments-heading" className={`${panelClass} mt-5`}>
-        <h2 className="font-semibold" id="alert-comments-heading">Commentaires d’investigation</h2>
+        <h2 className={sectionTitleClass} id="alert-comments-heading">Commentaires d’investigation</h2>
         {alert.comments.length === 0
-          ? <p className="mt-3 text-sm text-slate-400">Aucun commentaire enregistré.</p>
+          ? <EmptyState className="mt-4" title="Aucun commentaire enregistré." />
           : <ol className="mt-4 space-y-3">
             {[...alert.comments].sort((a, b) => a.createdAt.localeCompare(b.createdAt)).map((item) => (
               <li className="rounded-lg border border-slate-800 bg-slate-950/60 p-4 text-sm" key={item.id}>
                 <p className="whitespace-pre-wrap text-slate-200">{item.text}</p>
-                <p className="mt-2 text-xs text-slate-400">{formatDate(item.createdAt)} · {item.authorName}</p>
+                <p className="mt-2 text-xs text-slate-400">{formatDateTimePrecise(item.createdAt)} · {item.authorName}</p>
               </li>
             ))}
           </ol>}
       </section>
 
       <section aria-labelledby="alert-history-heading" className={`${panelClass} mt-5`}>
-        <h2 className="font-semibold" id="alert-history-heading">Historique des changements</h2>
+        <h2 className={sectionTitleClass} id="alert-history-heading">Historique des changements</h2>
         {alert.history.length === 0
-          ? <p className="mt-3 text-sm text-slate-400">Aucun changement enregistré.</p>
+          ? <EmptyState className="mt-4" title="Aucun changement enregistré." />
           : <ol className="mt-4 space-y-3">
             {alert.history.map((entry, index) => (
               <li className="rounded-lg border border-slate-800 bg-slate-950/60 p-4 text-sm" key={`${entry.changedAt}-${index}`}>
@@ -470,7 +480,7 @@ function AlertDetailPage({ alertId }: { alertId: string }) {
                     : ''}
                   {entry.previousAssigneeId !== undefined && ` · Analyste: ${entry.previousAssigneeId ?? 'aucun'} → ${entry.newAssigneeId ?? 'aucun'}`}
                 </p>
-                <p className="mt-1 text-xs text-slate-400">{formatDate(entry.changedAt)} · {entry.changedByName} ({entry.changedBy})</p>
+                <p className="mt-1 text-xs text-slate-400">{formatDateTimePrecise(entry.changedAt)} · {entry.changedByName} ({entry.changedBy})</p>
                 {entry.justification && <p className="mt-2 whitespace-pre-wrap text-slate-300">{entry.justification}</p>}
                 {entry.comment && entry.action !== 'comment' && <p className="mt-2 whitespace-pre-wrap text-slate-300">{entry.comment}</p>}
               </li>

@@ -59,3 +59,12 @@ export const tableRowClass = 'border-b border-slate-800/70 transition-colors las
 export const panelClass = 'surface p-5';
 /** Panneau qui s'éclaire au survol (cartes cliquables ou indicateurs). */
 export const panelHoverClass = 'surface surface-hover p-5';
+
+/** Titre de section dans une page (h2) : une seule taille pour toute l'application. */
+export const sectionTitleClass = 'text-lg font-semibold text-white';
+
+/**
+ * Conteneur de tableau défilant horizontalement sur petit écran. Une ombre apparaît sur le bord
+ * où il reste des colonnes à faire défiler (index.css, .table-scroll).
+ */
+export const tableScrollClass = 'table-scroll';

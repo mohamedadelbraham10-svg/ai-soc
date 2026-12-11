@@ -4,19 +4,18 @@ import { ApiError } from '../../lib/api';
 import { deletePrediction, fetchPredictions, type PredictionFilters, type PredictionRecord } from './predictionsApi';
 import { useAuth } from '../../lib/auth';
 import { PageHeader } from '../../components/ui';
-import { buttonDangerSmall, buttonPrimary, buttonSecondary, inputClass, labelClass, tableClass, tableHeadRowClass, tableRowClass, thClass } from '../../components/styles';
+import { buttonDangerSmall, buttonPrimary, buttonSecondary, inputClass, labelClass, sectionTitleClass, tableClass, tableHeadRowClass, tableRowClass, tableScrollClass, thClass } from '../../components/styles';
 import { PredictionResultBadge } from '../../components/badges';
-
-function formatDate(value: string): string {
-  return new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(value));
-}
+import { EmptyState, ErrorState, LoadingState, Notice } from '../../components/states';
+import { SparkIcon } from '../../components/icons';
+import { formatDateTime } from '../../lib/format';
 
 function formatScore(value: number): string {
   return new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 6 }).format(value);
 }
 
 function displayError(error: unknown): string {
-  return error instanceof ApiError ? error.message : 'Impossible de charger les prédictions. Réessaie.';
+  return error instanceof ApiError ? error.message : 'Impossible de charger les prédictions. Réessayez.';
 }
 
 function localDateToIso(value: string): string | undefined {
@@ -35,7 +34,9 @@ export default function PredictionsPage() {
   // La liste est rangée avec la clé des filtres qui l'ont produite (même modèle que la page Alertes) :
   // le chargement se déduit d'une clé différente, et une réponse tardive ne peut plus écraser
   // la liste d'autres filtres.
-  const listKey = JSON.stringify(filters);
+  const [reloadKey, setReloadKey] = useState(0);
+  const listKey = JSON.stringify([filters, reloadKey]);
+  const filtersApplied = Object.values(filters).some((value) => value !== undefined && value !== '');
   const [list, setList] = useState<PredictionListState | null>(null);
   const [loadingMoreKey, setLoadingMoreKey] = useState<string | null>(null);
   const currentList = list?.key === listKey ? list : null;
@@ -136,7 +137,7 @@ export default function PredictionsPage() {
       />
 
       <section aria-labelledby="prediction-filters-title" className="mt-7 surface p-5 sm:p-6">
-        <h2 className="text-lg font-semibold" id="prediction-filters-title">Filtres</h2>
+        <h2 className={sectionTitleClass} id="prediction-filters-title">Filtres</h2>
         <form className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3" key={formRevision} onSubmit={submitFilters}>
           <label className={labelClass} htmlFor="prediction-event-id">Identifiant de l’événement
             <input className={inputClass} defaultValue={filters.eventId ?? ''} id="prediction-event-id" maxLength={24} minLength={24} name="eventId" pattern="[A-Fa-f0-9]{24}" />
@@ -160,17 +161,23 @@ export default function PredictionsPage() {
             <button className={buttonSecondary} onClick={resetFilters} type="button">Effacer</button>
           </div>
         </form>
-        {filterError && <p className="mt-3 text-sm text-rose-300" role="alert">{filterError}</p>}
-        {successMessage && <p className="mt-3 text-sm text-emerald-300" role="status">{successMessage}</p>}
+        {filterError && <Notice className="mt-4" tone="error">{filterError}</Notice>}
+        {successMessage && <Notice className="mt-4" tone="success">{successMessage}</Notice>}
       </section>
 
       <section aria-labelledby="prediction-list-title" className="mt-6 surface p-5 sm:p-6">
-        <h2 className="text-lg font-semibold" id="prediction-list-title">Historique des prédictions</h2>
-        {loading && <p className="mt-4 text-sm text-slate-400" role="status">Chargement des prédictions…</p>}
-        {!loading && error && <p className="mt-4 text-sm text-rose-300" role="alert">{error}</p>}
-        {!loading && !error && predictions.length === 0 && <p className="mt-4 text-sm text-slate-400">Aucune prédiction ne correspond aux filtres.</p>}
+        <h2 className={sectionTitleClass} id="prediction-list-title">Historique des prédictions</h2>
+        {loading && <LoadingState className="mt-4">Chargement des prédictions…</LoadingState>}
+        {!loading && error && <ErrorState className="mt-4" onRetry={() => setReloadKey((key) => key + 1)}>{error}</ErrorState>}
+        {!loading && !error && predictions.length === 0 && (
+          <EmptyState className="mt-4" icon={SparkIcon} title="Aucune prédiction ne correspond aux filtres.">
+            {filtersApplied
+              ? 'Modifiez ou effacez les filtres pour élargir la recherche.'
+              : 'Aucune analyse n’a encore été lancée : sélectionnez un flux réseau dans la page Événements puis cliquez sur « Analyser ».'}
+          </EmptyState>
+        )}
         {!loading && predictions.length > 0 && (
-          <div className="mt-4 overflow-x-auto">
+          <div className={`mt-4 ${tableScrollClass}`}>
             <table aria-label="Historique des prédictions" className={`${tableClass} min-w-[1020px]`}>
               <thead><tr className={tableHeadRowClass}>
                 <th className={thClass} scope="col">Événement</th><th className={thClass} scope="col">Résultat</th>
@@ -181,14 +188,14 @@ export default function PredictionsPage() {
               <tbody>
                 {predictions.map((item) => (
                   <tr className={tableRowClass} key={item.id}>
-                    <td className="px-3 py-3"><Link className="text-cyan-300 underline" to={`/events?eventId=${encodeURIComponent(item.eventId)}`}>{item.eventId}</Link></td>
+                    <td className="px-3 py-3 font-mono text-xs"><Link className="text-cyan-300 underline" to={`/events?eventId=${encodeURIComponent(item.eventId)}`}>{item.eventId}</Link></td>
                     <td className="px-3 py-3"><PredictionResultBadge anomaly={item.result.anomaly} /></td>
                     <td className="px-3 py-3">{formatScore(item.result.score)}</td>
                     <td className="px-3 py-3">{formatScore(item.result.threshold)}</td>
                     <td className="px-3 py-3">{item.model}</td>
                     <td className="px-3 py-3">{item.modelVersion}</td>
-                    <td className="px-3 py-3">{formatDate(item.createdAt)}</td>
-                    <td className="px-3 py-3 break-all">{item.triggeredBy}</td>
+                    <td className="whitespace-nowrap px-3 py-3">{formatDateTime(item.createdAt)}</td>
+                    <td className="px-3 py-3 font-mono text-xs break-all">{item.triggeredBy}</td>
                     <td className="px-3 py-3"><Link className="text-cyan-300 underline" to={`/predictions/${encodeURIComponent(item.id)}`}>Consulter</Link></td>
                     {canDelete && (
                       <td className="px-3 py-3">

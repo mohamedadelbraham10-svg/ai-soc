@@ -1,4 +1,4 @@
-import { useEffect, useState, type ComponentType, type SVGProps } from 'react';
+import { useEffect, useLayoutEffect, useState, type ComponentType, type SVGProps } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { useAuth, type SessionUser } from '../lib/auth';
 import { initialsOf, roleLabels } from '../lib/roles';
@@ -14,6 +14,7 @@ import {
   UploadIcon,
   UsersIcon,
 } from './icons';
+import ServiceStatus from './ServiceStatus';
 import { BrandMark } from './ui';
 
 type NavItem = {
@@ -83,7 +84,8 @@ export default function AppLayout() {
     setMenuOpen(false);
   }
 
-  useEffect(() => {
+  // Titre posé pendant le rendu validé (effet de mise en page) : jamais de titre périmé visible.
+  useLayoutEffect(() => {
     document.title = titleFor(location.pathname);
   }, [location.pathname]);
 
@@ -156,7 +158,7 @@ export default function AppLayout() {
         <nav aria-label="Navigation principale" className="flex-1 overflow-y-auto px-3 py-5">
           {visibleSections.map((section) => (
             <div className="mb-6 last:mb-0" key={section.title}>
-              <p className="px-3 text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-500">{section.title}</p>
+              <p className="px-3 text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400">{section.title}</p>
               <ul className="mt-2 space-y-1">
                 {section.items.map(({ to, label, icon: ItemIcon }) => (
                   <li key={to}>
@@ -172,7 +174,8 @@ export default function AppLayout() {
         </nav>
 
         <div className="border-t border-slate-800/80 bg-slate-950/40 p-4">
-          <div className="flex items-center gap-3">
+          <ServiceStatus />
+          <div className="mt-4 flex items-center gap-3">
             <span aria-hidden="true" className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-gradient-to-br from-cyan-400/25 to-indigo-500/25 text-sm font-semibold text-cyan-100 ring-1 ring-cyan-400/30">
               {initialsOf(user.displayName)}
             </span>

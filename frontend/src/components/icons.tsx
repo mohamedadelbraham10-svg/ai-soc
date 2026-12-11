@@ -1,6 +1,16 @@
 import type { SVGProps } from 'react';
 import {
   Activity,
+  ChartArea,
+  ChartNoAxesColumn,
+  ChartPie,
+  CircleX,
+  Inbox,
+  Info,
+  RefreshCw,
+  Server,
+  ServerOff,
+  ShieldOff,
   ArrowLeft,
   ArrowRight,
   BrainCircuit,
@@ -55,3 +65,13 @@ export function InvestigateIcon(props: IconProps) { return <Glyph icon={SearchCh
 export function CheckIcon(props: IconProps) { return <Glyph icon={CircleCheck} {...props} />; }
 export function ClockIcon(props: IconProps) { return <Glyph icon={Clock} {...props} />; }
 export function SparklesIcon(props: IconProps) { return <Glyph icon={Sparkles} {...props} />; }
+export function InfoIcon(props: IconProps) { return <Glyph icon={Info} {...props} />; }
+export function ErrorIcon(props: IconProps) { return <Glyph icon={CircleX} {...props} />; }
+export function RetryIcon(props: IconProps) { return <Glyph icon={RefreshCw} {...props} />; }
+export function EmptyIcon(props: IconProps) { return <Glyph icon={Inbox} {...props} />; }
+export function ForbiddenIcon(props: IconProps) { return <Glyph icon={ShieldOff} {...props} />; }
+export function ServerIcon(props: IconProps) { return <Glyph icon={Server} {...props} />; }
+export function ServerOffIcon(props: IconProps) { return <Glyph icon={ServerOff} {...props} />; }
+export function AreaChartIcon(props: IconProps) { return <Glyph icon={ChartArea} {...props} />; }
+export function BarChartIcon(props: IconProps) { return <Glyph icon={ChartNoAxesColumn} {...props} />; }
+export function PieChartIcon(props: IconProps) { return <Glyph icon={ChartPie} {...props} />; }

@@ -21,13 +21,17 @@ import { panelClass, tableClass, tableHeadRowClass, thClass, tableRowClass } fro
 import {
   ActivityIcon,
   AlertIcon,
+  AreaChartIcon,
   ArrowRightIcon,
+  BarChartIcon,
   CheckIcon,
   DatabaseIcon,
   InvestigateIcon,
+  PieChartIcon,
   WarningIcon,
 } from '../../components/icons';
-import { formatInteger as formatCount } from '../../lib/format';
+import { EmptyState, ErrorState, LoadingState, Notice } from '../../components/states';
+import { formatDateTime, formatInteger as formatCount, formatPercent } from '../../lib/format';
 
 // Palette des graphiques, validée (contraste ≥ 3:1 sur la surface #0f172a, séparation daltonisme
 // ΔE ≥ 17) : bleu = analyses normales / alertes en investigation, ambre = signaux d'anomalie /
@@ -67,10 +71,6 @@ function validSummary(data: DashboardSummaryData): boolean {
     && Array.isArray(data.alerts.recent);
 }
 
-function formatDate(value: string): string {
-  return new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(value));
-}
-
 /** Jour « AAAA-MM-JJ » (UTC) affiché « JJ/MM ». */
 function formatDay(value: string): string {
   const [, month, day] = value.split('-');
@@ -80,11 +80,6 @@ function formatDay(value: string): string {
 function formatEndpoint(endpoint?: { ip?: string; port?: number }): string {
   if (!endpoint?.ip) return 'Non renseignée';
   return endpoint.port === undefined ? endpoint.ip : `${endpoint.ip}:${endpoint.port}`;
-}
-
-/** Part en pourcentage, arrondie à l'unité ; null si le total est nul. */
-function share(part: number, total: number): number | null {
-  return total > 0 ? Math.round((part / total) * 100) : null;
 }
 
 // --- Infobulle commune à tous les graphiques -------------------------------------------------
@@ -157,9 +152,11 @@ function Kpi({ label, value, hint, icon: Icon, tone, valueClass = 'text-white', 
           <Icon className="h-[18px] w-[18px]" />
         </span>
       </div>
-      <dd className={`relative mt-2 text-3xl font-bold tracking-tight ${valueClass}`}>{formatCount(value)}</dd>
-      <p className="relative mt-1 text-xs text-slate-500">{hint}</p>
-      {children && <div className="relative mt-3">{children}</div>}
+      <dd className="relative mt-2">
+        <span className={`block text-3xl font-bold tracking-tight ${valueClass}`}>{formatCount(value)}</span>
+        <span className="mt-1 block text-xs text-slate-400">{hint}</span>
+        {children && <span className="mt-3 block">{children}</span>}
+      </dd>
     </div>
   );
 }
@@ -167,7 +164,7 @@ function Kpi({ label, value, hint, icon: Icon, tone, valueClass = 'text-white', 
 /** Mini-courbe décorative : la valeur exacte est dans l'indicateur et dans le graphique détaillé. */
 function Sparkline({ data, dataKey, color }: { data: ReadonlyArray<Record<string, number | string>>; dataKey: string; color: string }) {
   const gradientId = `spark-${useId().replace(/:/g, '')}`;
-  if (data.length < 2) return null;
+  if (data.length < 2 || data.every((point) => Number(point[dataKey]) === 0)) return null;
   return (
     <div aria-hidden="true" className="h-10">
       <ResponsiveContainer height="100%" width="100%">
@@ -185,19 +182,22 @@ function Sparkline({ data, dataKey, color }: { data: ReadonlyArray<Record<string
   );
 }
 
-/** Jauge de proportion (ex. part des signaux d'anomalie). */
-function ShareBar({ percent, color, label }: { percent: number; color: string; label: string }) {
+/** Jauge de proportion (ex. part des signaux d'anomalie). Affichée seulement si le total est non nul. */
+function ShareBar({ part, total, color, label }: { part: number; total: number; color: string; label: string }) {
+  const text = formatPercent(part, total);
+  if (text === null) return null;
+  const width = (part / total) * 100;
   return (
-    <div>
-      <div className="flex items-center justify-between text-xs">
+    <span className="block">
+      <span className="flex items-center justify-between text-xs">
         <span className="text-slate-400">{label}</span>
-        <span className="font-semibold tabular-nums text-slate-200">{`${percent} %`}</span>
-      </div>
-      <svg aria-hidden="true" className="mt-1.5 h-1.5 w-full" preserveAspectRatio="none" viewBox="0 0 100 6">
+        <span className="font-semibold tabular-nums text-slate-200">{text}</span>
+      </span>
+      <svg aria-hidden="true" className="mt-1.5 block h-1.5 w-full" preserveAspectRatio="none" viewBox="0 0 100 6">
         <rect className="fill-slate-800" height="6" rx="3" width="100" />
-        <rect fill={color} height="6" rx="3" width={Math.max(percent, percent > 0 ? 3 : 0)} />
+        <rect fill={color} height="6" rx="3" width={part > 0 ? Math.max(width, 3) : 0} />
       </svg>
-    </div>
+    </span>
   );
 }
 
@@ -239,12 +239,12 @@ function Legend({ items }: { items: Array<{ label: string; color: string; value:
   return (
     <ul className="space-y-2.5 text-sm">
       {items.map((item) => {
-        const percent = share(item.value, item.total);
+        const percent = formatPercent(item.value, item.total);
         return (
           <li className="flex items-center justify-between gap-4" key={item.label}>
             <span className="flex min-w-0 items-center gap-2 text-slate-300"><Swatch color={item.color} />{item.label}</span>
             <span className="whitespace-nowrap tabular-nums text-slate-400">
-              {`${formatCount(item.value)}${percent === null ? '' : ` · ${percent} %`}`}
+              {`${formatCount(item.value)}${percent === null ? '' : ` · ${percent}`}`}
             </span>
           </li>
         );
@@ -281,7 +281,7 @@ function Donut({ data, centerLabel, centerValue }: {
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 grid place-content-center text-center">
         {/* Rendu par CSS (pseudo-élément) : décoratif, la valeur figure déjà dans la légende et le sous-titre. */}
         <span className="text-2xl font-bold tabular-nums text-white before:content-[attr(data-value)]" data-value={centerValue} />
-        <span className="text-[11px] uppercase tracking-wider text-slate-500 before:content-[attr(data-value)]" data-value={centerLabel} />
+        <span className="text-[11px] uppercase tracking-wider text-slate-400 before:content-[attr(data-value)]" data-value={centerLabel} />
       </div>
     </div>
   );
@@ -293,6 +293,7 @@ export default function DashboardSummary() {
   const [summary, setSummary] = useState<DashboardSummaryData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
   const gradientBase = useId().replace(/:/g, '');
 
   useEffect(() => {
@@ -311,12 +312,17 @@ export default function DashboardSummary() {
         if (active) setLoading(false);
       });
     return () => { active = false; };
-  }, []);
+  }, [reloadKey]);
+
+  function retry() {
+    setError('');
+    setLoading(true);
+    setReloadKey((key) => key + 1);
+  }
 
   const trend = summary?.anomalyTrend.map((day) => ({ ...day, total: day.anomalies + day.normalPredictions })) ?? [];
-  const anomalyShare = summary ? share(summary.anomalySignals, summary.totalPredictions) : null;
   const alertTotal = summary ? summary.alerts.counts.open + summary.alerts.counts.investigating + summary.alerts.counts.resolved : 0;
-  const resolvedShare = summary ? share(summary.alerts.counts.resolved, alertTotal) : null;
+  const hasTrend = trend.some((day) => day.total > 0);
   const normalGradient = `${gradientBase}-normal`;
   const anomalyGradient = `${gradientBase}-anomaly`;
   const protocolGradient = `${gradientBase}-protocol`;
@@ -332,22 +338,19 @@ export default function DashboardSummary() {
       </header>
       {loading && (
         <div className="space-y-5">
-          <p className="flex items-center gap-2 text-sm text-slate-400" role="status">
-            <span aria-hidden="true" className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-slate-700 border-t-cyan-400" />
-            Chargement de la synthèse…
-          </p>
+          <LoadingState>Chargement de la synthèse…</LoadingState>
           <div aria-hidden="true" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {Array.from({ length: 6 }, (_, index) => <div className="surface h-32 animate-pulse" key={index} />)}
           </div>
         </div>
       )}
-      {!loading && error && <p className="surface border-rose-500/40 p-4 text-sm text-rose-300" role="alert">{error}</p>}
+      {!loading && error && <ErrorState onRetry={retry}>{error}</ErrorState>}
       {!loading && !error && summary && (
         <>
           {summary.totalEvents === 0 && summary.totalPredictions === 0 && (
-            <p className="surface px-4 py-3 text-sm text-slate-400">
+            <Notice tone="info">
               Aucune donnée disponible. Importez des flux puis lancez une analyse pour alimenter le tableau de bord.
-            </p>
+            </Notice>
           )}
 
           <dl className="stagger grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
@@ -356,12 +359,12 @@ export default function DashboardSummary() {
               <Sparkline color={colors.normal} data={trend} dataKey="total" />
             </Kpi>
             <Kpi hint="Pas une confirmation d’attaque" icon={WarningIcon} label="Signaux d’anomalie" tone="amber" value={summary.anomalySignals} valueClass="text-amber-300">
-              {anomalyShare !== null && <ShareBar color={colors.anomaly} label="Part des analyses" percent={anomalyShare} />}
+              <ShareBar color={colors.anomaly} label="Part des analyses" part={summary.anomalySignals} total={summary.totalPredictions} />
             </Kpi>
             <Kpi hint="Signalements à examiner" icon={AlertIcon} label="Alertes ouvertes" tone="amber" value={summary.alerts.counts.open} />
             <Kpi hint="Alertes prises en charge" icon={InvestigateIcon} label="En investigation" tone="sky" value={summary.alerts.counts.investigating} />
             <Kpi hint="Alertes traitées" icon={CheckIcon} label="Alertes résolues" tone="emerald" value={summary.alerts.counts.resolved}>
-              {resolvedShare !== null && <ShareBar color={colors.resolved} label="Taux de résolution" percent={resolvedShare} />}
+              <ShareBar color={colors.resolved} label="Taux de résolution" part={summary.alerts.counts.resolved} total={alertTotal} />
             </Kpi>
           </dl>
 
@@ -372,6 +375,11 @@ export default function DashboardSummary() {
               subtitle="Analyses enregistrées par jour (UTC) — un signal d’anomalie n’est pas une attaque confirmée"
               title="Activité des 14 derniers jours"
             >
+              {!hasTrend ? (
+                <EmptyState className="mt-4 h-[18.5rem]" icon={AreaChartIcon} title="Aucune analyse sur les 14 derniers jours">
+                  La courbe apparaîtra dès que des flux importés auront été analysés depuis la page Événements.
+                </EmptyState>
+              ) : (<>
               <div className="mt-3 flex flex-wrap gap-4 text-xs text-slate-300">
                 <span className="flex items-center gap-2"><Swatch color={colors.normal} />Normales</span>
                 <span className="flex items-center gap-2"><Swatch color={colors.anomaly} />Signaux d’anomalie</span>
@@ -398,6 +406,7 @@ export default function DashboardSummary() {
                   </AreaChart>
                 </ResponsiveContainer>
               </div>
+              </>)}
             </Panel>
 
             <Panel
@@ -407,7 +416,11 @@ export default function DashboardSummary() {
               title="Flux par protocole"
             >
               {summary.protocolDistribution.length === 0
-                ? <p className="mt-8 text-sm text-slate-400">Aucun flux réseau disponible.</p>
+                ? (
+                  <EmptyState className="mt-4 h-[17.5rem]" icon={BarChartIcon} title="Aucun flux réseau disponible.">
+                    Importez un fichier au profil « Flux réseau » pour voir la répartition par protocole.
+                  </EmptyState>
+                )
                 : (
                   <div className="mt-4 h-[17.5rem]">
                     <ResponsiveContainer height="100%" width="100%">
@@ -432,11 +445,15 @@ export default function DashboardSummary() {
             <Panel
               className="xl:col-span-2"
               id="prediction-split-title"
-              subtitle={`${summary.normalPredictions} normales · ${summary.anomalySignals} signaux d’anomalie, sans interprétation de gravité`}
+              subtitle={`${formatCount(summary.normalPredictions)} normales · ${formatCount(summary.anomalySignals)} signaux d’anomalie, sans interprétation de gravité`}
               title="Résultats des analyses"
             >
               {summary.totalPredictions === 0
-                ? <p className="mt-8 text-sm text-slate-400">Aucune analyse enregistrée.</p>
+                ? (
+                  <EmptyState className="mt-5" icon={PieChartIcon} title="Aucune analyse enregistrée.">
+                    Les résultats du modèle (normal ou signal d’anomalie) s’afficheront après la première analyse.
+                  </EmptyState>
+                )
                 : (
                   <div className="mt-5 flex flex-col items-center gap-6 sm:flex-row xl:flex-col 2xl:flex-row">
                     <Donut
@@ -464,7 +481,11 @@ export default function DashboardSummary() {
               title="Alertes par statut"
             >
               {alertTotal === 0
-                ? <p className="mt-8 text-sm text-slate-400">Aucune alerte enregistrée.</p>
+                ? (
+                  <EmptyState className="mt-5" icon={PieChartIcon} title="Aucune alerte enregistrée.">
+                    Une alerte est créée lorsqu’une analyse produit un signal d’anomalie.
+                  </EmptyState>
+                )
                 : (
                   <div className="mt-5 flex flex-col items-center gap-6 sm:flex-row">
                     <Donut
@@ -495,7 +516,7 @@ export default function DashboardSummary() {
             title="Dernières analyses"
           >
             {summary.recentAnalyses.length === 0
-              ? <p className="mt-5 text-sm text-slate-400">Aucune analyse récente.</p>
+              ? <EmptyState className="mt-4" title="Aucune analyse récente." />
               : (
                 <div className="mt-4 overflow-x-auto">
                   <table aria-labelledby="recent-analyses-title" className={`${tableClass} min-w-[760px]`}>
@@ -507,7 +528,7 @@ export default function DashboardSummary() {
                     <tbody>
                       {summary.recentAnalyses.map((analysis) => (
                         <tr className={tableRowClass} key={analysis.id}>
-                          <td className="whitespace-nowrap px-3 py-3 text-slate-300">{formatDate(analysis.createdAt)}</td>
+                          <td className="whitespace-nowrap px-3 py-3 text-slate-300">{formatDateTime(analysis.createdAt)}</td>
                           <td className="px-3 py-3 font-mono text-xs text-slate-300">{formatEndpoint(analysis.source)}</td>
                           <td className="px-3 py-3 font-mono text-xs text-slate-300">{formatEndpoint(analysis.destination)}</td>
                           <td className="px-3 py-3 uppercase text-slate-300">{analysis.protocol ?? '—'}</td>
@@ -527,12 +548,12 @@ export default function DashboardSummary() {
 
           <Panel action={<PanelLink to="/alerts">Gérer les alertes</PanelLink>} id="recent-alerts-title" title="Alertes récentes">
             {summary.alerts.recent.length === 0
-              ? <p className="mt-3 text-sm text-slate-400">Aucune alerte enregistrée.</p>
+              ? <EmptyState className="mt-4" icon={AlertIcon} title="Aucune alerte enregistrée." />
               : <ul className="mt-3 space-y-2">
                 {summary.alerts.recent.map((alert) => (
                   <li className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-800/80 bg-slate-950/40 px-4 py-3 text-sm transition hover:border-cyan-400/30 hover:bg-slate-900/60" key={alert.id}>
                     <Link className="font-medium text-cyan-300 underline-offset-4 hover:underline" to={`/alerts/${encodeURIComponent(alert.id)}`}>{alert.title}</Link>
-                    <span className="flex flex-wrap items-center gap-2 text-slate-400"><AlertPriorityBadge priority={alert.priority} /><AlertStatusBadge status={alert.status} /><span className="whitespace-nowrap text-xs">{formatDate(alert.createdAt)}</span></span>
+                    <span className="flex flex-wrap items-center gap-2 text-slate-400"><AlertPriorityBadge priority={alert.priority} /><AlertStatusBadge status={alert.status} /><span className="whitespace-nowrap text-xs">{formatDateTime(alert.createdAt)}</span></span>
                   </li>
                 ))}
               </ul>}

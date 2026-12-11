@@ -11,9 +11,11 @@ import {
   type ImportProfileDescription,
   type ImportRecord,
 } from './importsApi';
-import { buttonPrimary, buttonSecondary, fieldClass, fileInputClass, labelClass, tableClass, tableHeadRowClass, tableRowClass, thClass } from '../../components/styles';
+import { buttonPrimary, buttonSecondary, fieldClass, fileInputClass, labelClass, sectionTitleClass, tableClass, tableHeadRowClass, tableRowClass, tableScrollClass, thClass } from '../../components/styles';
 import { ImportStatusBadge } from '../../components/badges';
-import { formatFileSize, formatInteger } from '../../lib/format';
+import { EmptyState, ErrorState, LoadingState, Notice } from '../../components/states';
+import { UploadIcon } from '../../components/icons';
+import { formatDateTime, formatFileSize, formatInteger } from '../../lib/format';
 
 const maxFileBytes = 25 * 1024 * 1024;
 
@@ -21,10 +23,6 @@ const profileLabels: Record<ImportProfile, string> = {
   'network-flow-v1': 'Flux réseau v1',
   'security-event-v1': 'Événement de sécurité v1',
 };
-
-function formatDate(value: string): string {
-  return new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(value));
-}
 
 export default function ImportsPage() {
   const { user } = useAuth();
@@ -40,6 +38,9 @@ export default function ImportsPage() {
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [pageError, setPageError] = useState('');
+  // Échec du chargement initial (profils + historique), distinct des erreurs d'envoi.
+  const [loadError, setLoadError] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
   const [successMessage, setSuccessMessage] = useState('');
   const [fileError, setFileError] = useState('');
 
@@ -61,14 +62,20 @@ export default function ImportsPage() {
         setImports(page.imports);
         setNextCursor(page.nextCursor);
       })
-      .catch(() => {
-        if (active) setPageError('Impossible de charger les imports. Réessaie.');
+      .catch((error: unknown) => {
+        if (active) setLoadError(error instanceof ApiError ? error.message : 'Impossible de charger les imports. Réessayez.');
       })
       .finally(() => {
         if (active) setLoading(false);
       });
     return () => { active = false; };
-  }, []);
+  }, [reloadKey]);
+
+  function retryLoad() {
+    setLoadError('');
+    setLoading(true);
+    setReloadKey((key) => key + 1);
+  }
 
   async function loadMore() {
     if (!nextCursor) return;
@@ -78,7 +85,7 @@ export default function ImportsPage() {
       setImports((current) => [...current, ...page.imports]);
       setNextCursor(page.nextCursor);
     } catch {
-      setPageError('Impossible de charger la page suivante. Réessaie.');
+      setPageError('Impossible de charger la page suivante. Réessayez.');
     }
   }
 
@@ -106,7 +113,7 @@ export default function ImportsPage() {
     setSuccessMessage('');
     setFileError('');
     if (!file) {
-      setFileError('Choisis un fichier à importer.');
+      setFileError('Choisissez un fichier à importer.');
       return;
     }
     if (file.size > maxFileBytes) {
@@ -132,7 +139,7 @@ export default function ImportsPage() {
       setLogicalName('');
       await loadFirstPage();
     } catch (error) {
-      setPageError(error instanceof ApiError ? error.message : 'L’import a échoué. Réessaie.');
+      setPageError(error instanceof ApiError ? error.message : 'L’import a échoué. Réessayez.');
       await loadFirstPage().catch(() => undefined);
     } finally {
       setSubmitting(false);
@@ -149,7 +156,7 @@ export default function ImportsPage() {
 
       {canImport ? (
         <section className="mt-8 surface p-5 sm:p-7">
-          <h2 className="text-xl font-semibold">Nouvel import</h2>
+          <h2 className={sectionTitleClass}>Nouvel import</h2>
           <p className="mt-1 text-sm text-slate-400">Taille maximale : 25 Mio · 100 000 enregistrements · ZIP refusés.</p>
           <form className="mt-6 grid gap-5 md:grid-cols-2" onSubmit={submit}>
             <label className={labelClass} htmlFor="logical-name">
@@ -168,6 +175,7 @@ export default function ImportsPage() {
               <select
                 id="profile"
                 className={`${fieldClass} mt-2`}
+                disabled={!loading && profiles.length === 0}
                 onChange={(event) => setProfile(event.target.value as ImportProfile)}
                 value={profile}
               >
@@ -205,15 +213,18 @@ export default function ImportsPage() {
               </div>
             )}
 
+            {!loading && !loadError && profiles.length === 0 && (
+              <Notice className="md:col-span-2" tone="warning">Aucun profil d’import n’est proposé par le serveur : l’envoi de fichiers est impossible pour le moment.</Notice>
+            )}
             {file && <p className="text-sm text-slate-400 md:col-span-2">Fichier sélectionné : {file.name} ({formatFileSize(file.size)}).</p>}
-            {fileError && <p className="text-sm text-rose-300 md:col-span-2" role="alert">{fileError}</p>}
-            {pageError && <p className="text-sm text-rose-300 md:col-span-2" role="alert">{pageError}</p>}
-            {successMessage && <p className="text-sm text-emerald-300 md:col-span-2" role="status">{successMessage}</p>}
+            {fileError && <Notice className="md:col-span-2" tone="error">{fileError}</Notice>}
+            {pageError && <Notice className="md:col-span-2" tone="error">{pageError}</Notice>}
+            {successMessage && <Notice className="md:col-span-2" tone="success">{successMessage}</Notice>}
 
             <div className="md:col-span-2">
               <button
                 className={buttonPrimary}
-                disabled={submitting || !file || Boolean(fileError) || logicalName.trim().length === 0}
+                disabled={submitting || !file || Boolean(fileError) || logicalName.trim().length === 0 || profiles.length === 0}
                 type="submit"
               >
                 {submitting ? 'Validation et import en cours…' : 'Importer le fichier'}
@@ -222,20 +233,26 @@ export default function ImportsPage() {
           </form>
         </section>
       ) : (
-        <p className="mt-8 surface p-5 text-sm text-slate-300">
+        <Notice className="mt-8" tone="info">
           Ton rôle permet la consultation de l’historique, mais pas l’envoi de fichiers.
-        </p>
+        </Notice>
       )}
 
       <section className="mt-8 surface p-5 sm:p-7">
-        <h2 className="text-xl font-semibold">Historique</h2>
-        {pageError && !canImport && <p className="mt-3 text-sm text-rose-300" role="alert">{pageError}</p>}
+        <h2 className={sectionTitleClass}>Historique</h2>
+        {pageError && !canImport && <Notice className="mt-4" tone="error">{pageError}</Notice>}
         {loading ? (
-          <p className="mt-4 text-sm text-slate-400" role="status">Chargement des imports…</p>
+          <LoadingState className="mt-4">Chargement des imports…</LoadingState>
+        ) : loadError ? (
+          <ErrorState className="mt-4" onRetry={retryLoad}>{loadError}</ErrorState>
         ) : imports.length === 0 ? (
-          <p className="mt-4 text-sm text-slate-400">Aucun import enregistré.</p>
+          <EmptyState className="mt-4" icon={UploadIcon} title="Aucun import enregistré.">
+            {canImport
+              ? 'Utilisez le formulaire ci-dessus pour importer un premier fichier CSV ou JSON Lines.'
+              : 'Les fichiers importés par les analystes et administrateurs apparaîtront ici.'}
+          </EmptyState>
         ) : (
-          <div className="mt-5 overflow-x-auto">
+          <div className={`mt-5 ${tableScrollClass}`}>
             <table aria-label="Historique des imports" className={`${tableClass} min-w-[760px]`}>
               <thead>
                 <tr className={tableHeadRowClass}>
@@ -251,8 +268,8 @@ export default function ImportsPage() {
                 {imports.map((item) => (
                   <tr className={`${tableRowClass} align-top`} key={item.id}>
                     <td className="px-3 py-4 font-medium">{item.logicalName}</td>
-                    <td className="px-3 py-4 text-slate-300">{profileLabels[item.profile]}<br /><span className="text-xs uppercase text-slate-500">{item.format}</span></td>
-                    <td className="px-3 py-4 text-slate-300">{formatDate(item.createdAt)}</td>
+                    <td className="px-3 py-4 text-slate-300">{profileLabels[item.profile]}<br /><span className="text-xs uppercase text-slate-400">{item.format}</span></td>
+                    <td className="whitespace-nowrap px-3 py-4 text-slate-300">{formatDateTime(item.createdAt)}</td>
                     <td className="px-3 py-4 text-slate-300">{formatInteger(item.acceptedCount)} acceptée(s)<br />{formatInteger(item.rejectedCount)} rejetée(s)</td>
                     <td className="px-3 py-4"><ImportStatusBadge status={item.status} /></td>
                     <td className="px-3 py-4">

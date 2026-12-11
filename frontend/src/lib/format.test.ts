@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { formatFileSize, formatInteger } from './format';
+import { formatDateTime, formatDateTimePrecise, formatFileSize, formatInteger, formatPercent } from './format';
 
 // Intl insère une espace fine insécable (U+202F) comme séparateur de milliers en français.
-const nnbsp = '\u202f';
+const nnbsp = ' ';
 
 describe('formatage des nombres (fr-FR)', () => {
   it('sépare les milliers et laisse les petits nombres inchangés', () => {
@@ -19,5 +19,23 @@ describe('formatage des nombres (fr-FR)', () => {
     expect(formatFileSize(1024 * 1023)).toBe(`1${nnbsp}023 Kio`);
     expect(formatFileSize(1.5 * 1024 * 1024)).toBe('1,5 Mio');
     expect(formatFileSize(25 * 1024 * 1024)).toBe('25,0 Mio');
+  });
+
+  it('formate les pourcentages sans faire disparaître les petites parts', () => {
+    // Espace insécable avant « % » : U+00A0 ou U+202F selon la version d'ICU (jamais une espace simple).
+    const pct = (text: string) => new RegExp(`^${text}[\\u00a0\\u202f]%$`);
+    expect(formatPercent(47, 1311)).toMatch(pct('4'));
+    expect(formatPercent(1, 4)).toMatch(pct('25'));
+    expect(formatPercent(0, 10)).toMatch(pct('0'));
+    expect(formatPercent(10, 10)).toMatch(pct('100'));
+    expect(formatPercent(1, 1000)).toMatch(pct('< 1'));
+    expect(formatPercent(999, 1000)).toMatch(pct('> 99'));
+    expect(formatPercent(3, 0)).toBeNull();
+  });
+
+  it('présente les dates en format compact ou précis', () => {
+    const value = new Date(2026, 11, 11, 16, 12, 5);
+    expect(formatDateTime(value)).toBe('11/12/2026 16:12');
+    expect(formatDateTimePrecise(value)).toMatch(/^11 déc\. 2026.*16:12:05$/);
   });
 });

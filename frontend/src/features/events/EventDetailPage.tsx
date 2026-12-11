@@ -5,12 +5,12 @@ import { useAuth } from '../../lib/auth';
 import { fetchEvent, type EventRecord } from './eventsApi';
 import { createPrediction, fetchPredictions, type PredictionRecord } from '../predictions/predictionsApi';
 import { PageHeader } from '../../components/ui';
-import { buttonPrimary } from '../../components/styles';
+import { buttonPrimary, sectionTitleClass } from '../../components/styles';
 import { PredictionResultBadge } from '../../components/badges';
-
-function formatDate(value: string): string {
-  return new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'medium' }).format(new Date(value));
-}
+import { ErrorState, LoadingState } from '../../components/states';
+import { formatDateTimePrecise, formatInteger } from '../../lib/format';
+import { AnalysisFailureNotice } from '../predictions/AnalysisFailure';
+import { analysisFailureFrom, type AnalysisFailureInfo } from '../predictions/analysisFailureInfo';
 
 type LoadedEvent = { eventId: string; event: EventRecord | null; predictions: PredictionRecord[]; error: string };
 
@@ -22,15 +22,16 @@ export default function EventDetailPage() {
   // événement à un autre (historique du navigateur), le composant est réutilisé : on affiche
   // alors le chargement, jamais les données ou l'erreur de l'événement précédent.
   const [loaded, setLoaded] = useState<LoadedEvent | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
   const current = eventId && loaded?.eventId === eventId ? loaded : null;
   const loading = Boolean(eventId) && current === null;
   const event = current?.event ?? null;
   const predictions = current?.predictions ?? [];
   const error = eventId ? current?.error ?? '' : 'Identifiant d’événement manquant.';
   const [analyzingId, setAnalyzingId] = useState<string | null>(null);
-  const [analysisFailure, setAnalysisFailure] = useState<{ eventId: string; message: string } | null>(null);
+  const [analysisFailure, setAnalysisFailure] = useState<({ eventId: string } & AnalysisFailureInfo) | null>(null);
   const analysisLoading = Boolean(eventId) && analyzingId === eventId;
-  const analysisError = analysisFailure && analysisFailure.eventId === eventId ? analysisFailure.message : '';
+  const analysisError = analysisFailure && analysisFailure.eventId === eventId ? analysisFailure : null;
 
   useEffect(() => {
     if (!eventId) return;
@@ -46,7 +47,12 @@ export default function EventDetailPage() {
       setLoaded({ eventId, event: null, predictions: [], error: message });
     });
     return () => { active = false; };
-  }, [eventId]);
+  }, [eventId, reloadKey]);
+
+  function retryLoad() {
+    setLoaded(null);
+    setReloadKey((key) => key + 1);
+  }
 
   async function analyzeEvent() {
     if (!event || !canAnalyze || analysisLoading) return;
@@ -60,8 +66,7 @@ export default function EventDetailPage() {
         ? { ...state, predictions: [created, ...state.predictions.filter((item) => item.id !== created.id)] }
         : state));
     } catch (requestError) {
-      const message = requestError instanceof ApiError ? requestError.message : 'Impossible de lancer l’analyse.';
-      setAnalysisFailure({ eventId: analyzedId, message });
+      setAnalysisFailure({ eventId: analyzedId, ...analysisFailureFrom(requestError, 'Impossible de lancer l’analyse.') });
     } finally {
       setAnalyzingId((state) => (state === analyzedId ? null : state));
     }
@@ -74,8 +79,8 @@ export default function EventDetailPage() {
         title="Détail de l'événement"
         back={{ to: '/events', label: 'Retour à la liste' }}
       />
-      {loading && <p className="mt-6 text-sm text-slate-400" role="status">Chargement du détail…</p>}
-      {!loading && error && <p className="mt-6 text-sm text-rose-300" role="alert">{error}</p>}
+      {loading && <LoadingState className="mt-6">Chargement du détail…</LoadingState>}
+      {!loading && error && <ErrorState className="mt-6" onRetry={eventId ? retryLoad : undefined}>{error}</ErrorState>}
       {!loading && event && (
         <>
           <section className="mt-6 surface p-5">
@@ -87,15 +92,15 @@ export default function EventDetailPage() {
               <div><dt className="text-slate-400">IP destination</dt><dd className="mt-1">{event.destination?.ip ?? '—'}</dd></div>
               <div><dt className="text-slate-400">Port destination</dt><dd className="mt-1">{event.destination?.port ?? '—'}</dd></div>
               <div><dt className="text-slate-400">Protocole</dt><dd className="mt-1">{event.protocol?.toUpperCase() ?? '—'}</dd></div>
-              <div><dt className="text-slate-400">Paquets</dt><dd className="mt-1">{event.flow?.packets ?? '—'}</dd></div>
-              <div><dt className="text-slate-400">Octets</dt><dd className="mt-1">{event.flow?.bytes ?? '—'}</dd></div>
+              <div><dt className="text-slate-400">Paquets</dt><dd className="mt-1">{typeof event.flow?.packets === 'number' ? formatInteger(event.flow.packets) : '—'}</dd></div>
+              <div><dt className="text-slate-400">Octets</dt><dd className="mt-1">{typeof event.flow?.bytes === 'number' ? formatInteger(event.flow.bytes) : '—'}</dd></div>
               <div><dt className="text-slate-400">Durée (ms)</dt><dd className="mt-1">{event.flow?.durationMs ?? '—'}</dd></div>
-              <div><dt className="text-slate-400">Date</dt><dd className="mt-1">{formatDate(event.observedAt)}</dd></div>
+              <div><dt className="text-slate-400">Date</dt><dd className="mt-1">{formatDateTimePrecise(event.observedAt)}</dd></div>
               <div><dt className="text-slate-400">Import</dt><dd className="mt-1 break-all">{event.importId}</dd></div>
             </dl>
           </section>
           <section className="mt-5 surface p-5">
-            <h2 className="font-semibold">Prédictions associées</h2>
+            <h2 className={sectionTitleClass}>Prédictions associées</h2>
             {canAnalyze && event.kind === 'network_flow' && event.profile === 'network-flow-v1' && (
               <div className="mt-3">
                 <button
@@ -106,7 +111,7 @@ export default function EventDetailPage() {
                 >
                   {analysisLoading ? 'Analyse en cours…' : 'Analyser'}
                 </button>
-                {analysisError && <p className="mt-3 text-sm text-rose-300" role="alert">{analysisError}</p>}
+                {analysisError && <AnalysisFailureNotice failure={analysisError} />}
               </div>
             )}
             {predictions.length === 0

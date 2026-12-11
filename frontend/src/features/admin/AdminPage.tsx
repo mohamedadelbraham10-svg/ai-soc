@@ -10,13 +10,14 @@ import {
   type ManagedRole,
   type ManagedUser,
 } from './adminApi';
-import { buttonPrimary, buttonPrimarySmall, buttonSecondarySmall, compactFieldClass, inputClass, labelClass, tableClass, tableHeadRowClass, tableRowClass, thClass } from '../../components/styles';
+import { buttonPrimary, buttonPrimarySmall, buttonSecondarySmall, compactFieldClass, inputClass, labelClass, tableClass, tableHeadRowClass, tableRowClass, tableScrollClass, thClass } from '../../components/styles';
 import { AccountStatusBadge } from '../../components/badges';
+import { EmptyState, ErrorState, LoadingState, Notice } from '../../components/states';
+import { UsersIcon } from '../../components/icons';
+import { formatDateTime } from '../../lib/format';
 
-function formatDate(value?: string): string {
-  return value
-    ? new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value))
-    : 'Jamais';
+function formatLastLogin(value?: string): string {
+  return value ? formatDateTime(value) : 'Jamais';
 }
 
 function loadErrorMessage(error: unknown): string {
@@ -28,6 +29,8 @@ export default function AdminPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  // Échec du chargement de la liste, distinct des erreurs d'action (création, rôle, activation).
+  const [loadError, setLoadError] = useState('');
   const [success, setSuccess] = useState('');
   const [showForm, setShowForm] = useState(false);
   const [resetUserId, setResetUserId] = useState<string | null>(null);
@@ -36,11 +39,11 @@ export default function AdminPage() {
   /** Rechargement explicite (après une création), déclenché par une action de l'utilisateur. */
   async function loadUsers() {
     setLoading(true);
-    setError('');
+    setLoadError('');
     try {
       setUsers(await fetchManagedUsers());
     } catch (requestError) {
-      setError(loadErrorMessage(requestError));
+      setLoadError(loadErrorMessage(requestError));
     } finally {
       setLoading(false);
     }
@@ -52,7 +55,7 @@ export default function AdminPage() {
     let active = true;
     fetchManagedUsers()
       .then((items) => { if (active) setUsers(items); })
-      .catch((requestError: unknown) => { if (active) setError(loadErrorMessage(requestError)); })
+      .catch((requestError: unknown) => { if (active) setLoadError(loadErrorMessage(requestError)); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, []);
@@ -135,7 +138,7 @@ export default function AdminPage() {
   return (
     <div className="mx-auto max-w-6xl">
       <PageHeader
-        actions={<button
+        actions={!loadError && <button
           aria-expanded={showForm}
           className={buttonPrimary}
           onClick={() => setShowForm((current) => !current)}
@@ -148,8 +151,8 @@ export default function AdminPage() {
         title="Gestion des utilisateurs"
       />
 
-      {error && <p className="mt-5 text-sm text-rose-300" role="alert">{error}</p>}
-      {success && <p className="mt-5 text-sm text-emerald-300" role="status">{success}</p>}
+      {error && <Notice className="mt-5" tone="error">{error}</Notice>}
+      {success && <Notice className="mt-5" tone="success">{success}</Notice>}
 
       {showForm && (
         <form className="mt-6 grid gap-4 surface p-5 sm:grid-cols-2" onSubmit={submitUser}>
@@ -177,10 +180,15 @@ export default function AdminPage() {
         </form>
       )}
 
-      <section className="mt-6 overflow-x-auto surface p-5">
+      <section className="mt-6 surface p-5">
         {loading
-          ? <p className="text-sm text-slate-400" role="status">Chargement des utilisateurs…</p>
-          : (
+          ? <LoadingState>Chargement des utilisateurs…</LoadingState>
+          : loadError
+            ? <ErrorState onRetry={() => void loadUsers()}>{loadError}</ErrorState>
+            : users.length === 0
+              ? <EmptyState icon={UsersIcon} title="Aucun compte utilisateur.">Créez un premier compte avec le bouton « Ajouter un utilisateur ».</EmptyState>
+              : (
+            <div className={tableScrollClass}>
             <table aria-label="Comptes utilisateurs" className={`${tableClass} min-w-[900px]`}>
               <thead>
                 <tr className={tableHeadRowClass}>
@@ -195,7 +203,7 @@ export default function AdminPage() {
               <tbody>
                 {users.map((user) => (
                   <tr className={tableRowClass} key={user.id}>
-                    <td className="px-3 py-3">{user.displayName}</td>
+                    <td className="px-3 py-3 font-medium text-slate-100">{user.displayName}</td>
                     <td className="px-3 py-3">{user.email}</td>
                     <td className="px-3 py-3">
                       <select
@@ -211,7 +219,7 @@ export default function AdminPage() {
                       </select>
                     </td>
                     <td className="px-3 py-3"><AccountStatusBadge active={user.active} /></td>
-                    <td className="px-3 py-3">{formatDate(user.lastLoginAt)}</td>
+                    <td className="whitespace-nowrap px-3 py-3">{formatLastLogin(user.lastLoginAt)}</td>
                     <td className="px-3 py-3">
                       <button
                         className={buttonSecondarySmall}
@@ -253,6 +261,7 @@ export default function AdminPage() {
                 ))}
               </tbody>
             </table>
+            </div>
           )}
       </section>
     </div>

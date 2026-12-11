@@ -15,6 +15,12 @@ export type AuthContextValue = {
   loading: boolean;
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
+  /** La session ouverte a expiré (401 UNAUTHENTICATED sur une requête authentifiée). */
+  sessionExpired: boolean;
+  /** La vérification initiale de session n'a pas pu joindre le serveur. */
+  serverUnreachable: boolean;
+  /** Relance la vérification de session (après le retour du serveur). */
+  refreshSession: () => Promise<void>;
 };
 
 export const AuthContext = createContext<AuthContextValue | null>(null);

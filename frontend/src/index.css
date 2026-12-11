@@ -116,6 +116,17 @@
       0 18px 40px -16px rgb(8 145 178 / 0.35);
   }
 
+  /* Tableau défilant : ombres de bord visibles seulement s'il reste du contenu à faire défiler
+     (technique des arrière-plans « local » / « scroll », sans JavaScript). */
+  .table-scroll {
+    overflow-x: auto;
+    background:
+      linear-gradient(to right, #0e1627 30%, rgb(14 22 39 / 0)) left / 2.5rem 100% no-repeat local,
+      linear-gradient(to left, #0e1627 30%, rgb(14 22 39 / 0)) right / 2.5rem 100% no-repeat local,
+      radial-gradient(farthest-side at 0 50%, rgb(34 211 238 / 0.22), transparent) left / 0.9rem 100% no-repeat scroll,
+      radial-gradient(farthest-side at 100% 50%, rgb(34 211 238 / 0.22), transparent) right / 0.9rem 100% no-repeat scroll;
+  }
+
   /* Reflet qui balaie le bouton principal au survol. */
   .btn-shine { position: relative; overflow: hidden; isolation: isolate; }
   .btn-shine::after {

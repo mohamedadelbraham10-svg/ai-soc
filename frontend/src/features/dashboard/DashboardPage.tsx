@@ -1,6 +1,7 @@
 import type { ComponentType, SVGProps } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { ActivityIcon, AlertIcon, ArrowRightIcon, SparkIcon, UploadIcon } from '../../components/icons';
+import { Notice } from '../../components/states';
 import { PageHeader } from '../../components/ui';
 import { useAuth } from '../../lib/auth';
 import { roleLabels } from '../../lib/roles';
@@ -15,7 +16,9 @@ type Shortcut = {
 
 export default function DashboardPage() {
   const { user } = useAuth();
+  const location = useLocation();
   if (!user) return null;
+  const deniedPage = (location.state as { accessDenied?: string } | null)?.accessDenied;
 
   const canImport = user.role === 'admin' || user.role === 'analyst';
   const shortcuts: Shortcut[] = [
@@ -34,6 +37,12 @@ export default function DashboardPage() {
         eyebrow="Centre des opérations de sécurité"
         title="Tableau de bord"
       />
+
+      {deniedPage && (
+        <Notice className="mt-6" tone="warning">
+          <strong className="font-semibold">Accès refusé.</strong> La page « {deniedPage} » est réservée aux administrateurs.
+        </Notice>
+      )}
 
       <nav aria-label="Accès rapides" className="mt-6">
         <ul className="stagger grid gap-3 sm:grid-cols-2 xl:grid-cols-4">

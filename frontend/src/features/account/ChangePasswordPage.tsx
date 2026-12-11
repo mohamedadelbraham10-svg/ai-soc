@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { PageHeader } from '../../components/ui';
+import { Notice } from '../../components/states';
 import { ApiError, apiRequest } from '../../lib/api';
 import { buttonPrimary, inputClass, labelClass } from '../../components/styles';
 
@@ -55,8 +56,8 @@ export default function ChangePasswordPage() {
         <label className={labelClass}>Confirmer le nouveau mot de passe
           <input autoComplete="new-password" className={inputClass} maxLength={128} minLength={12} name="confirmPassword" required type="password" />
         </label>
-        {error && <p className="text-sm text-rose-300" role="alert">{error}</p>}
-        {success && <p className="text-sm text-emerald-300" role="status">{success}</p>}
+        {error && <Notice tone="error">{error}</Notice>}
+        {success && <Notice tone="success">{success}</Notice>}
         <button className={buttonPrimary} disabled={saving} type="submit">
           {saving ? 'Modification…' : 'Modifier le mot de passe'}
         </button>
