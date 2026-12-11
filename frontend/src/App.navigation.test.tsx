@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
@@ -71,24 +71,34 @@ function setupApp(role: 'admin' | 'analyst' | 'viewer') {
   return fetchMock;
 }
 
-describe('navigation et intégration Sprint 2', () => {
+describe('structure de l’application et navigation', () => {
   beforeEach(() => window.history.replaceState({}, '', '/'));
   afterEach(() => vi.unstubAllGlobals());
 
-  it('présente les fonctions d’import réelles dans la carte Sprint 2', async () => {
+  it('ouvre le tableau de bord avec une navigation latérale adaptée au rôle viewer', async () => {
     setupApp('viewer');
     render(<App />);
 
-    expect(await screen.findByRole('heading', { name: 'Sprint 2 — Import et gestion des événements' })).toBeInTheDocument();
-    expect(screen.getByText('Import contrôlé des événements de sécurité, validation, normalisation, stockage et consultation de l’historique.')).toBeInTheDocument();
-    expect(screen.getByText('Import CSV UTF-8')).toBeInTheDocument();
-    expect(screen.getByText('Import JSONL UTF-8')).toBeInTheDocument();
-    expect(screen.getByText(/network-flow-v1/)).toBeInTheDocument();
-    expect(screen.getByText(/security-event-v1/)).toBeInTheDocument();
-    expect(screen.getByText('Validation et normalisation côté backend')).toBeInTheDocument();
-    expect(screen.getByText('Historique des imports')).toBeInTheDocument();
-    expect(screen.getByText('Gestion des erreurs d’import')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Sprint 1' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Tableau de bord' })).toBeInTheDocument();
+    expect(screen.getByText('Bonjour viewer.')).toBeInTheDocument();
+    expect(screen.getAllByText('Consultation').length).toBeGreaterThan(0);
+    expect(document.title).toBe('Tableau de bord · AI-SOC');
+
+    const navigation = screen.getByRole('navigation', { name: 'Navigation principale' });
+    const expected: Array<[string, string]> = [
+      ['Tableau de bord', '/'],
+      ['Alertes', '/alerts'],
+      ['Événements', '/events'],
+      ['Prédictions', '/predictions'],
+      ['Imports', '/imports'],
+    ];
+    for (const [name, href] of expected) {
+      expect(within(navigation).getByRole('link', { name })).toHaveAttribute('href', href);
+    }
+    expect(within(navigation).getByRole('link', { name: 'Tableau de bord' })).toHaveAttribute('aria-current', 'page');
+    expect(within(navigation).queryByRole('link', { name: 'Utilisateurs' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Mot de passe' })).toHaveAttribute('href', '/account/password');
+    expect(screen.getByRole('button', { name: 'Se déconnecter' })).toBeInTheDocument();
   });
 
   it('redirige viewer vers ImportsPage où il consulte l’historique sans formulaire', async () => {
@@ -96,13 +106,13 @@ describe('navigation et intégration Sprint 2', () => {
     const user = userEvent.setup();
     render(<App />);
 
-    await user.click(await screen.findByRole('link', { name: 'Consulter les imports' }));
+    await user.click(await screen.findByRole('link', { name: 'Imports' }));
 
     expect(await screen.findByRole('heading', { name: 'Imports de données' })).toBeInTheDocument();
     expect(await screen.findByText('capture-septembre')).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Nouvel import' })).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Fichier')).not.toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Ouvrir l’espace administrateur' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Utilisateurs' })).not.toBeInTheDocument();
   });
 
   it('permet à analyst d’ouvrir le formulaire d’import sans exposer le lien admin', async () => {
@@ -110,31 +120,66 @@ describe('navigation et intégration Sprint 2', () => {
     const user = userEvent.setup();
     render(<App />);
 
-    expect(screen.queryByRole('link', { name: 'Ouvrir l’espace administrateur' })).not.toBeInTheDocument();
-    await user.click(await screen.findByRole('link', { name: 'Consulter les imports' }));
+    expect(screen.queryByRole('link', { name: 'Utilisateurs' })).not.toBeInTheDocument();
+    await user.click(await screen.findByRole('link', { name: 'Imports' }));
 
     expect(await screen.findByRole('heading', { name: 'Nouvel import' })).toBeInTheDocument();
     expect(screen.getByLabelText('Fichier')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Utilisateurs' })).not.toBeInTheDocument();
   });
 
-  it('espace les liens admin et préserve les parcours vers l’admin et les imports', async () => {
+  it('regroupe les liens admin dans la navigation et préserve les parcours vers l’admin et les imports', async () => {
     setupApp('admin');
     const user = userEvent.setup();
     render(<App />);
 
     const navigation = await screen.findByRole('navigation', { name: 'Navigation principale' });
-    const importsLink = screen.getByRole('link', { name: 'Consulter les imports' });
-    const adminLink = screen.getByRole('link', { name: 'Ouvrir l’espace administrateur' });
+    const importsLink = screen.getByRole('link', { name: 'Imports' });
+    const adminLink = screen.getByRole('link', { name: 'Utilisateurs' });
     expect(importsLink).toHaveAttribute('href', '/imports');
     expect(adminLink).toHaveAttribute('href', '/admin');
-    expect(importsLink.parentElement).toBe(navigation);
-    expect(adminLink.parentElement).toBe(navigation);
-    expect(navigation).toHaveClass('gap-x-6');
+    expect(navigation).toContainElement(importsLink);
+    expect(navigation).toContainElement(adminLink);
 
     await user.click(adminLink);
     expect(await screen.findByRole('heading', { name: 'Gestion des utilisateurs' })).toBeInTheDocument();
-    await user.click(screen.getByRole('link', { name: "Retour à l'accueil" }));
-    await user.click(await screen.findByRole('link', { name: 'Consulter les imports' }));
+    expect(adminLink).toHaveAttribute('aria-current', 'page');
+    expect(document.title).toBe('Utilisateurs · AI-SOC');
+    await user.click(screen.getByRole('link', { name: 'Tableau de bord' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Tableau de bord' })).toBeInTheDocument();
+    await user.click(await screen.findByRole('link', { name: 'Imports' }));
     expect(await screen.findByRole('heading', { name: 'Imports de données' })).toBeInTheDocument();
+  });
+
+  it('ouvre et ferme le menu mobile (bouton, Échap, changement de page)', async () => {
+    setupApp('analyst');
+    const user = userEvent.setup();
+    render(<App />);
+
+    const toggle = await screen.findByRole('button', { name: 'Ouvrir le menu' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(toggle).toHaveAttribute('aria-controls', 'navigation-laterale');
+
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(toggle).toHaveAccessibleName('Fermer le menu');
+
+    await user.keyboard('{Escape}');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+
+    await user.click(toggle);
+    await user.click(screen.getByRole('link', { name: 'Imports' }));
+    expect(await screen.findByRole('heading', { name: 'Imports de données' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Ouvrir le menu' })).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('propose un lien d’évitement vers le contenu principal', async () => {
+    setupApp('viewer');
+    render(<App />);
+
+    const skip = await screen.findByRole('link', { name: 'Aller au contenu' });
+    expect(skip).toHaveAttribute('href', '#contenu');
+    expect(screen.getByRole('main')).toHaveAttribute('id', 'contenu');
+    expect(screen.getAllByRole('main')).toHaveLength(1);
   });
 });

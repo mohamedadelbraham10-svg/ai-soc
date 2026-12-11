@@ -60,6 +60,10 @@ describe('synthèse du dashboard', () => {
     expect(screen.getByRole('link', { name: 'Gérer les alertes' })).toHaveAttribute('href', '/alerts');
     expect(screen.getByRole('link', { name: 'Signal d’anomalie réseau' })).toHaveAttribute('href', '/alerts/alert-id');
     expect(screen.getByRole('heading', { name: 'Alertes par statut' })).toBeInTheDocument();
+    // Alertes récentes : libellés français (la priorité et le statut s'affichaient en code brut).
+    expect(screen.getByText('Modérée')).toBeInTheDocument();
+    expect(screen.getByText('Ouverte')).toBeInTheDocument();
+    expect(screen.queryByText(/medium · open/)).not.toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith('/api/v1/dashboard/summary', expect.objectContaining({ method: 'GET' }));
   });
 

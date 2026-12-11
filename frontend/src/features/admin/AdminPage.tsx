@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { PageHeader } from '../../components/ui';
 import { ApiError } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import {
@@ -10,6 +10,8 @@ import {
   type ManagedRole,
   type ManagedUser,
 } from './adminApi';
+import { buttonPrimary, buttonPrimarySmall, buttonSecondarySmall, compactFieldClass, inputClass, labelClass, tableClass, tableHeadRowClass, tableRowClass, thClass } from '../../components/styles';
+import { AccountStatusBadge } from '../../components/badges';
 
 function formatDate(value?: string): string {
   return value
@@ -131,131 +133,128 @@ export default function AdminPage() {
   }
 
   return (
-    <main className="min-h-screen bg-slate-950 px-4 py-8 text-slate-100 sm:px-6">
-      <div className="mx-auto max-w-6xl">
-        <Link className="text-sm text-cyan-300 underline" to="/">Retour à l'accueil</Link>
-        <header className="mt-4 flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-cyan-400">AI-SOC · Administration</p>
-            <h1 className="mt-2 text-3xl font-semibold">Gestion des utilisateurs</h1>
+    <div className="mx-auto max-w-6xl">
+      <PageHeader
+        actions={<button
+          aria-expanded={showForm}
+          className={buttonPrimary}
+          onClick={() => setShowForm((current) => !current)}
+          type="button"
+        >
+          Ajouter un utilisateur
+        </button>}
+        description={<p>Comptes, rôles et activation. Seuls les administrateurs accèdent à cet espace.</p>}
+        eyebrow="Administration"
+        title="Gestion des utilisateurs"
+      />
+
+      {error && <p className="mt-5 text-sm text-rose-300" role="alert">{error}</p>}
+      {success && <p className="mt-5 text-sm text-emerald-300" role="status">{success}</p>}
+
+      {showForm && (
+        <form className="mt-6 grid gap-4 surface p-5 sm:grid-cols-2" onSubmit={submitUser}>
+          <label className={labelClass}>Email
+            <input className={inputClass} name="email" type="email" required maxLength={254} />
+          </label>
+          <label className={labelClass}>Nom affiché
+            <input className={inputClass} name="displayName" required maxLength={100} />
+          </label>
+          <label className={labelClass}>Mot de passe
+            <input className={inputClass} name="password" type="password" required minLength={12} maxLength={128} />
+          </label>
+          <label className={labelClass}>Rôle
+            <select className={inputClass} name="role" defaultValue="viewer">
+              <option value="admin">Administrateur</option>
+              <option value="analyst">Analyste</option>
+              <option value="viewer">Consultation</option>
+            </select>
+          </label>
+          <div className="sm:col-span-2">
+            <button className={buttonPrimary} disabled={saving} type="submit">
+              {saving ? 'Création…' : 'Créer l’utilisateur'}
+            </button>
           </div>
-          <button
-            className="rounded-lg bg-cyan-400 px-4 py-2 font-semibold text-slate-950"
-            onClick={() => setShowForm((current) => !current)}
-            type="button"
-          >
-            Ajouter un utilisateur
-          </button>
-        </header>
+        </form>
+      )}
 
-        {error && <p className="mt-5 text-sm text-rose-300" role="alert">{error}</p>}
-        {success && <p className="mt-5 text-sm text-emerald-300" role="status">{success}</p>}
-
-        {showForm && (
-          <form className="mt-6 grid gap-4 rounded-xl border border-slate-800 bg-slate-900 p-5 sm:grid-cols-2" onSubmit={submitUser}>
-            <label className="text-sm">Email
-              <input className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" name="email" type="email" required maxLength={254} />
-            </label>
-            <label className="text-sm">Nom affiché
-              <input className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" name="displayName" required maxLength={100} />
-            </label>
-            <label className="text-sm">Mot de passe
-              <input className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" name="password" type="password" required minLength={12} maxLength={128} />
-            </label>
-            <label className="text-sm">Rôle
-              <select className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" name="role" defaultValue="viewer">
-                <option value="admin">Administrateur</option>
-                <option value="analyst">Analyste</option>
-                <option value="viewer">Consultation</option>
-              </select>
-            </label>
-            <div className="sm:col-span-2">
-              <button className="rounded-lg bg-cyan-400 px-4 py-2 font-semibold text-slate-950 disabled:opacity-50" disabled={saving} type="submit">
-                {saving ? 'Création…' : 'Créer l’utilisateur'}
-              </button>
-            </div>
-          </form>
-        )}
-
-        <section className="mt-6 overflow-x-auto rounded-xl border border-slate-800 bg-slate-900 p-5">
-          {loading
-            ? <p className="text-sm text-slate-400" role="status">Chargement des utilisateurs…</p>
-            : (
-              <table className="w-full min-w-[900px] text-left text-sm">
-                <thead>
-                  <tr className="border-b border-slate-800 text-xs uppercase text-slate-500">
-                    <th className="px-3 py-3">Utilisateur</th>
-                    <th className="px-3 py-3">Email</th>
-                    <th className="px-3 py-3">Rôle</th>
-                    <th className="px-3 py-3">État</th>
-                    <th className="px-3 py-3">Dernière connexion</th>
-                    <th className="px-3 py-3">Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {users.map((user) => (
-                    <tr className="border-b border-slate-800/70" key={user.id}>
-                      <td className="px-3 py-3">{user.displayName}</td>
-                      <td className="px-3 py-3">{user.email}</td>
-                      <td className="px-3 py-3">
-                        <select
-                          aria-label={`Rôle de ${user.displayName}`}
-                          className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1"
-                          disabled={saving}
-                          onChange={(event) => void changeRole(user, event.target.value as ManagedRole)}
-                          value={user.role}
-                        >
-                          <option value="admin">Administrateur</option>
-                          <option value="analyst">Analyste</option>
-                          <option value="viewer">Consultation</option>
-                        </select>
-                      </td>
-                      <td className="px-3 py-3">{user.active ? 'Actif' : 'Désactivé'}</td>
-                      <td className="px-3 py-3">{formatDate(user.lastLoginAt)}</td>
-                      <td className="px-3 py-3">
+      <section className="mt-6 overflow-x-auto surface p-5">
+        {loading
+          ? <p className="text-sm text-slate-400" role="status">Chargement des utilisateurs…</p>
+          : (
+            <table aria-label="Comptes utilisateurs" className={`${tableClass} min-w-[900px]`}>
+              <thead>
+                <tr className={tableHeadRowClass}>
+                  <th className={thClass} scope="col">Utilisateur</th>
+                  <th className={thClass} scope="col">Email</th>
+                  <th className={thClass} scope="col">Rôle</th>
+                  <th className={thClass} scope="col">État</th>
+                  <th className={thClass} scope="col">Dernière connexion</th>
+                  <th className={thClass} scope="col">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {users.map((user) => (
+                  <tr className={tableRowClass} key={user.id}>
+                    <td className="px-3 py-3">{user.displayName}</td>
+                    <td className="px-3 py-3">{user.email}</td>
+                    <td className="px-3 py-3">
+                      <select
+                        aria-label={`Rôle de ${user.displayName}`}
+                        className={compactFieldClass}
+                        disabled={saving}
+                        onChange={(event) => void changeRole(user, event.target.value as ManagedRole)}
+                        value={user.role}
+                      >
+                        <option value="admin">Administrateur</option>
+                        <option value="analyst">Analyste</option>
+                        <option value="viewer">Consultation</option>
+                      </select>
+                    </td>
+                    <td className="px-3 py-3"><AccountStatusBadge active={user.active} /></td>
+                    <td className="px-3 py-3">{formatDate(user.lastLoginAt)}</td>
+                    <td className="px-3 py-3">
+                      <button
+                        className={buttonSecondarySmall}
+                        disabled={saving}
+                        onClick={() => void toggleActive(user)}
+                        type="button"
+                      >
+                        {user.active ? 'Désactiver' : 'Activer'}
+                      </button>
+                      {user.id !== currentUser?.id && (
                         <button
-                          className="rounded border border-slate-600 px-3 py-1.5 text-xs disabled:opacity-50"
+                          className={`${buttonSecondarySmall} ml-2`}
                           disabled={saving}
-                          onClick={() => void toggleActive(user)}
+                          onClick={() => setResetUserId((current) => current === user.id ? null : user.id)}
                           type="button"
                         >
-                          {user.active ? 'Désactiver' : 'Activer'}
+                          Réinitialiser le mot de passe
                         </button>
-                        {user.id !== currentUser?.id && (
-                          <button
-                            className="ml-2 rounded border border-slate-600 px-3 py-1.5 text-xs disabled:opacity-50"
-                            disabled={saving}
-                            onClick={() => setResetUserId((current) => current === user.id ? null : user.id)}
-                            type="button"
-                          >
-                            Réinitialiser le mot de passe
+                      )}
+                      {resetUserId === user.id && (
+                        <form className="mt-2 flex flex-wrap items-center gap-2" onSubmit={(event) => void submitPasswordReset(event, user)}>
+                          <input
+                            aria-label={`Nouveau mot de passe de ${user.displayName}`}
+                            autoComplete="new-password"
+                            className={compactFieldClass}
+                            maxLength={128}
+                            minLength={12}
+                            name="newPassword"
+                            required
+                            type="password"
+                          />
+                          <button className={buttonPrimarySmall} disabled={saving} type="submit">
+                            Enregistrer
                           </button>
-                        )}
-                        {resetUserId === user.id && (
-                          <form className="mt-2 flex flex-wrap items-center gap-2" onSubmit={(event) => void submitPasswordReset(event, user)}>
-                            <input
-                              aria-label={`Nouveau mot de passe de ${user.displayName}`}
-                              autoComplete="new-password"
-                              className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1"
-                              maxLength={128}
-                              minLength={12}
-                              name="newPassword"
-                              required
-                              type="password"
-                            />
-                            <button className="rounded bg-cyan-400 px-3 py-1.5 text-xs font-semibold text-slate-950 disabled:opacity-50" disabled={saving} type="submit">
-                              Enregistrer
-                            </button>
-                          </form>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-        </section>
-      </div>
-    </main>
+                        </form>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+      </section>
+    </div>
   );
 }

@@ -48,7 +48,7 @@ describe('M24A-05 — changement de mot de passe', () => {
     const fetchMock = stubFetch(response(204, undefined));
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await screen.findByRole('link', { name: 'Changer mon mot de passe' }));
+    await user.click(await screen.findByRole('link', { name: 'Mot de passe' }));
 
     await user.type(screen.getByLabelText('Mot de passe actuel'), 'ancien-mot-de-passe');
     await user.type(screen.getByLabelText('Nouveau mot de passe'), 'nouveau-mot-de-passe-solide');

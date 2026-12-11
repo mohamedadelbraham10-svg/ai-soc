@@ -1,12 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState, type ComponentType, type ReactNode, type SVGProps } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  Area,
+  AreaChart,
   Bar,
   BarChart,
   CartesianGrid,
-  Legend,
-  Line,
-  LineChart,
+  Cell,
+  Pie,
+  PieChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -14,9 +16,35 @@ import {
 } from 'recharts';
 import { ApiError } from '../../lib/api';
 import { fetchDashboardSummary, type DashboardSummaryData } from './dashboardApi';
+import { AlertPriorityBadge, AlertStatusBadge, PredictionResultBadge } from '../../components/badges';
+import { panelClass, tableClass, tableHeadRowClass, thClass, tableRowClass } from '../../components/styles';
+import {
+  ActivityIcon,
+  AlertIcon,
+  ArrowRightIcon,
+  CheckIcon,
+  DatabaseIcon,
+  InvestigateIcon,
+  WarningIcon,
+} from '../../components/icons';
+import { formatInteger as formatCount } from '../../lib/format';
 
-const panelClass = 'rounded-xl border border-slate-800 bg-slate-900 p-5';
-const chartColor = '#22d3ee';
+// Palette des graphiques, validée (contraste ≥ 3:1 sur la surface #0f172a, séparation daltonisme
+// ΔE ≥ 17) : bleu = analyses normales / alertes en investigation, ambre = signaux d'anomalie /
+// alertes ouvertes, émeraude = alertes résolues. Mêmes teintes que les badges correspondants.
+const colors = {
+  normal: '#0ea5e9',
+  anomaly: '#d97706',
+  open: '#d97706',
+  investigating: '#0ea5e9',
+  resolved: '#059669',
+  protocol: '#0ea5e9',
+  grid: '#1e293b',
+  axis: '#94a3b8',
+  surface: '#0f172a',
+} as const;
+
+const axisTick = { fill: colors.axis, fontSize: 11 };
 
 function errorMessage(error: unknown): string {
   return error instanceof ApiError ? error.message : 'Impossible de charger la synthèse.';
@@ -43,15 +71,229 @@ function formatDate(value: string): string {
   return new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(value));
 }
 
+/** Jour « AAAA-MM-JJ » (UTC) affiché « JJ/MM ». */
+function formatDay(value: string): string {
+  const [, month, day] = value.split('-');
+  return day && month ? `${day}/${month}` : value;
+}
+
 function formatEndpoint(endpoint?: { ip?: string; port?: number }): string {
   if (!endpoint?.ip) return 'Non renseignée';
   return endpoint.port === undefined ? endpoint.ip : `${endpoint.ip}:${endpoint.port}`;
 }
 
+/** Part en pourcentage, arrondie à l'unité ; null si le total est nul. */
+function share(part: number, total: number): number | null {
+  return total > 0 ? Math.round((part / total) * 100) : null;
+}
+
+// --- Infobulle commune à tous les graphiques -------------------------------------------------
+
+type TooltipEntry = { name?: string | number; value?: number | string | ReadonlyArray<number | string>; color?: string; payload?: { fill?: string } };
+
+function ChartTooltip({ active, payload, label, labelFormatter }: {
+  active?: boolean;
+  payload?: ReadonlyArray<TooltipEntry>;
+  label?: string | number;
+  labelFormatter?: (label: string) => string;
+}) {
+  if (!active || !payload || payload.length === 0) return null;
+  const title = label === undefined || label === '' ? null : labelFormatter ? labelFormatter(String(label)) : String(label);
+  return (
+    <div className="min-w-36 rounded-lg border border-slate-700/80 bg-slate-950/95 px-3 py-2 text-xs shadow-xl shadow-black/50 backdrop-blur">
+      {title && <p className="mb-1.5 font-semibold text-slate-200">{title}</p>}
+      <ul className="space-y-1">
+        {payload.map((entry) => (
+          <li className="flex items-center justify-between gap-4" key={String(entry.name)}>
+            <span className="flex items-center gap-2 text-slate-400">
+              <Swatch color={entry.payload?.fill ?? entry.color ?? colors.axis} />
+              {entry.name}
+            </span>
+            <span className="font-semibold tabular-nums text-slate-100">{formatCount(Number(entry.value))}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** Pastille de couleur : identifie une série à côté de son libellé (jamais seule). */
+function Swatch({ color }: { color: string }) {
+  return (
+    <svg aria-hidden="true" className="h-2.5 w-2.5 shrink-0" viewBox="0 0 10 10">
+      <rect fill={color} height="10" rx="3" width="10" />
+    </svg>
+  );
+}
+
+// --- Indicateurs --------------------------------------------------------------------------------
+
+type Tone = 'cyan' | 'amber' | 'sky' | 'emerald' | 'slate';
+
+const toneClasses: Record<Tone, { chip: string; glow: string }> = {
+  cyan: { chip: 'bg-cyan-400/10 text-cyan-300 ring-cyan-400/25', glow: 'from-cyan-400/15' },
+  amber: { chip: 'bg-amber-400/10 text-amber-300 ring-amber-400/25', glow: 'from-amber-400/15' },
+  sky: { chip: 'bg-sky-400/10 text-sky-300 ring-sky-400/25', glow: 'from-sky-400/15' },
+  emerald: { chip: 'bg-emerald-400/10 text-emerald-300 ring-emerald-400/25', glow: 'from-emerald-400/15' },
+  slate: { chip: 'bg-slate-400/10 text-slate-300 ring-slate-400/25', glow: 'from-slate-400/10' },
+};
+
+function Kpi({ label, value, hint, icon: Icon, tone, valueClass = 'text-white', children }: {
+  label: string;
+  value: number;
+  hint: ReactNode;
+  icon: ComponentType<SVGProps<SVGSVGElement>>;
+  tone: Tone;
+  valueClass?: string;
+  children?: ReactNode;
+}) {
+  const t = toneClasses[tone];
+  return (
+    <div className="surface surface-hover group overflow-hidden p-5 hover:-translate-y-0.5">
+      <div aria-hidden="true" className={`pointer-events-none absolute -right-10 -top-10 h-28 w-28 rounded-full bg-gradient-to-br ${t.glow} to-transparent blur-2xl opacity-70 transition-opacity duration-300 group-hover:opacity-100`} />
+      <div className="relative flex items-start justify-between gap-3">
+        <dt className="text-sm font-medium text-slate-400">{label}</dt>
+        <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-lg ring-1 ring-inset ${t.chip} transition-transform duration-300 group-hover:scale-110`}>
+          <Icon className="h-[18px] w-[18px]" />
+        </span>
+      </div>
+      <dd className={`relative mt-2 text-3xl font-bold tracking-tight ${valueClass}`}>{formatCount(value)}</dd>
+      <p className="relative mt-1 text-xs text-slate-500">{hint}</p>
+      {children && <div className="relative mt-3">{children}</div>}
+    </div>
+  );
+}
+
+/** Mini-courbe décorative : la valeur exacte est dans l'indicateur et dans le graphique détaillé. */
+function Sparkline({ data, dataKey, color }: { data: ReadonlyArray<Record<string, number | string>>; dataKey: string; color: string }) {
+  const gradientId = `spark-${useId().replace(/:/g, '')}`;
+  if (data.length < 2) return null;
+  return (
+    <div aria-hidden="true" className="h-10">
+      <ResponsiveContainer height="100%" width="100%">
+        <AreaChart data={data as Record<string, number | string>[]} margin={{ top: 2, right: 0, bottom: 0, left: 0 }}>
+          <defs>
+            <linearGradient id={gradientId} x1="0" x2="0" y1="0" y2="1">
+              <stop offset="0%" stopColor={color} stopOpacity={0.45} />
+              <stop offset="100%" stopColor={color} stopOpacity={0} />
+            </linearGradient>
+          </defs>
+          <Area dataKey={dataKey} fill={`url(#${gradientId})`} isAnimationActive={false} stroke={color} strokeWidth={2} type="monotone" />
+        </AreaChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
+/** Jauge de proportion (ex. part des signaux d'anomalie). */
+function ShareBar({ percent, color, label }: { percent: number; color: string; label: string }) {
+  return (
+    <div>
+      <div className="flex items-center justify-between text-xs">
+        <span className="text-slate-400">{label}</span>
+        <span className="font-semibold tabular-nums text-slate-200">{`${percent} %`}</span>
+      </div>
+      <svg aria-hidden="true" className="mt-1.5 h-1.5 w-full" preserveAspectRatio="none" viewBox="0 0 100 6">
+        <rect className="fill-slate-800" height="6" rx="3" width="100" />
+        <rect fill={color} height="6" rx="3" width={Math.max(percent, percent > 0 ? 3 : 0)} />
+      </svg>
+    </div>
+  );
+}
+
+// --- Panneaux ---------------------------------------------------------------------------------
+
+function Panel({ id, title, subtitle, action, children, className = '' }: {
+  id: string;
+  title: string;
+  subtitle?: ReactNode;
+  action?: ReactNode;
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <section aria-labelledby={id} className={`${panelClass} ${className}`}>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h3 className="font-semibold text-white" id={id}>{title}</h3>
+          {subtitle && <p className="mt-1 text-xs text-slate-400">{subtitle}</p>}
+        </div>
+        {action}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function PanelLink({ to, children }: { to: string; children: ReactNode }) {
+  return (
+    <Link className="group inline-flex items-center gap-1 rounded-md text-sm font-medium text-cyan-300 transition hover:text-cyan-200" to={to}>
+      {children}
+      <ArrowRightIcon className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
+    </Link>
+  );
+}
+
+/** Légende : couleur + libellé + valeur, pour que l'identité ne repose jamais sur la couleur seule. */
+function Legend({ items }: { items: Array<{ label: string; color: string; value: number; total: number }> }) {
+  return (
+    <ul className="space-y-2.5 text-sm">
+      {items.map((item) => {
+        const percent = share(item.value, item.total);
+        return (
+          <li className="flex items-center justify-between gap-4" key={item.label}>
+            <span className="flex min-w-0 items-center gap-2 text-slate-300"><Swatch color={item.color} />{item.label}</span>
+            <span className="whitespace-nowrap tabular-nums text-slate-400">
+              {`${formatCount(item.value)}${percent === null ? '' : ` · ${percent} %`}`}
+            </span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function Donut({ data, centerLabel, centerValue }: {
+  data: Array<{ label: string; value: number; color: string }>;
+  centerLabel: string;
+  centerValue: string;
+}) {
+  return (
+    <div className="relative h-44 w-44 shrink-0">
+      <ResponsiveContainer height="100%" width="100%">
+        <PieChart>
+          <Tooltip content={<ChartTooltip />} />
+          <Pie
+            cornerRadius={4}
+            data={data.filter((entry) => entry.value > 0)}
+            dataKey="value"
+            innerRadius="70%"
+            nameKey="label"
+            outerRadius="100%"
+            paddingAngle={2}
+            stroke={colors.surface}
+            strokeWidth={2}
+          >
+            {data.filter((entry) => entry.value > 0).map((entry) => <Cell fill={entry.color} key={entry.label} />)}
+          </Pie>
+        </PieChart>
+      </ResponsiveContainer>
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 grid place-content-center text-center">
+        {/* Rendu par CSS (pseudo-élément) : décoratif, la valeur figure déjà dans la légende et le sous-titre. */}
+        <span className="text-2xl font-bold tabular-nums text-white before:content-[attr(data-value)]" data-value={centerValue} />
+        <span className="text-[11px] uppercase tracking-wider text-slate-500 before:content-[attr(data-value)]" data-value={centerLabel} />
+      </div>
+    </div>
+  );
+}
+
+// --- Composant principal ----------------------------------------------------------------------
+
 export default function DashboardSummary() {
   const [summary, setSummary] = useState<DashboardSummaryData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const gradientBase = useId().replace(/:/g, '');
 
   useEffect(() => {
     let active = true;
@@ -71,148 +313,208 @@ export default function DashboardSummary() {
     return () => { active = false; };
   }, []);
 
+  const trend = summary?.anomalyTrend.map((day) => ({ ...day, total: day.anomalies + day.normalPredictions })) ?? [];
+  const anomalyShare = summary ? share(summary.anomalySignals, summary.totalPredictions) : null;
+  const alertTotal = summary ? summary.alerts.counts.open + summary.alerts.counts.investigating + summary.alerts.counts.resolved : 0;
+  const resolvedShare = summary ? share(summary.alerts.counts.resolved, alertTotal) : null;
+  const normalGradient = `${gradientBase}-normal`;
+  const anomalyGradient = `${gradientBase}-anomaly`;
+  const protocolGradient = `${gradientBase}-protocol`;
+
   return (
     <section aria-labelledby="dashboard-summary-title" className="mt-8 space-y-5">
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-cyan-400">Centre des opérations de sécurité</p>
-          <h2 className="mt-1 text-2xl font-semibold" id="dashboard-summary-title">Vue d’ensemble SOC</h2>
+          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-cyan-400">Indicateurs</p>
+          <h2 className="mt-1 text-2xl font-bold tracking-tight text-white" id="dashboard-summary-title">Vue d’ensemble SOC</h2>
         </div>
-        <Link className="text-sm text-cyan-300 underline underline-offset-4" to="/predictions">Historique des analyses</Link>
+        <PanelLink to="/predictions">Historique des analyses</PanelLink>
       </header>
-      {loading && <p className="mt-3 text-sm text-slate-400" role="status">Chargement de la synthèse…</p>}
-      {!loading && error && <p className="mt-3 text-sm text-rose-300" role="alert">{error}</p>}
+      {loading && (
+        <div className="space-y-5">
+          <p className="flex items-center gap-2 text-sm text-slate-400" role="status">
+            <span aria-hidden="true" className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-slate-700 border-t-cyan-400" />
+            Chargement de la synthèse…
+          </p>
+          <div aria-hidden="true" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {Array.from({ length: 6 }, (_, index) => <div className="surface h-32 animate-pulse" key={index} />)}
+          </div>
+        </div>
+      )}
+      {!loading && error && <p className="surface border-rose-500/40 p-4 text-sm text-rose-300" role="alert">{error}</p>}
       {!loading && !error && summary && (
         <>
           {summary.totalEvents === 0 && summary.totalPredictions === 0 && (
-            <p className="rounded-lg border border-slate-800 bg-slate-900 px-4 py-3 text-sm text-slate-400">
+            <p className="surface px-4 py-3 text-sm text-slate-400">
               Aucune donnée disponible. Importez des flux puis lancez une analyse pour alimenter le tableau de bord.
             </p>
           )}
 
-          <dl className="grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
-            <div className={panelClass}><dt className="text-sm text-slate-400">Événements stockés</dt><dd className="mt-2 text-3xl font-semibold">{summary.totalEvents}</dd><p className="mt-1 text-xs text-slate-500">Flux et événements importés</p></div>
-            <div className={panelClass}><dt className="text-sm text-slate-400">Flux analysés</dt><dd className="mt-2 text-3xl font-semibold">{summary.totalAnalyzedFlows}</dd><p className="mt-1 text-xs text-slate-500">{summary.totalPredictions} analyses enregistrées</p></div>
-            <div className={panelClass}><dt className="text-sm text-slate-400">Signaux d’anomalie</dt><dd className="mt-2 text-3xl font-semibold text-amber-300">{summary.anomalySignals}</dd><p className="mt-1 text-xs text-slate-500">Pas une confirmation d’attaque</p></div>
-            <div className={panelClass}><dt className="text-sm text-slate-400">Alertes ouvertes</dt><dd className="mt-2 text-3xl font-semibold">{summary.alerts.counts.open}</dd><p className="mt-1 text-xs text-slate-500">Signalements à examiner</p></div>
-            <div className={panelClass}><dt className="text-sm text-slate-400">En investigation</dt><dd className="mt-2 text-3xl font-semibold">{summary.alerts.counts.investigating}</dd><p className="mt-1 text-xs text-slate-500">Alertes prises en charge</p></div>
-            <div className={panelClass}><dt className="text-sm text-slate-400">Alertes résolues</dt><dd className="mt-2 text-3xl font-semibold">{summary.alerts.counts.resolved}</dd><p className="mt-1 text-xs text-slate-500">Alertes traitées</p></div>
+          <dl className="stagger grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            <Kpi hint="Flux et événements importés" icon={DatabaseIcon} label="Événements stockés" tone="cyan" value={summary.totalEvents} />
+            <Kpi hint={`${formatCount(summary.totalPredictions)} analyses enregistrées`} icon={ActivityIcon} label="Flux analysés" tone="sky" value={summary.totalAnalyzedFlows}>
+              <Sparkline color={colors.normal} data={trend} dataKey="total" />
+            </Kpi>
+            <Kpi hint="Pas une confirmation d’attaque" icon={WarningIcon} label="Signaux d’anomalie" tone="amber" value={summary.anomalySignals} valueClass="text-amber-300">
+              {anomalyShare !== null && <ShareBar color={colors.anomaly} label="Part des analyses" percent={anomalyShare} />}
+            </Kpi>
+            <Kpi hint="Signalements à examiner" icon={AlertIcon} label="Alertes ouvertes" tone="amber" value={summary.alerts.counts.open} />
+            <Kpi hint="Alertes prises en charge" icon={InvestigateIcon} label="En investigation" tone="sky" value={summary.alerts.counts.investigating} />
+            <Kpi hint="Alertes traitées" icon={CheckIcon} label="Alertes résolues" tone="emerald" value={summary.alerts.counts.resolved}>
+              {resolvedShare !== null && <ShareBar color={colors.resolved} label="Taux de résolution" percent={resolvedShare} />}
+            </Kpi>
           </dl>
 
-          <div className="grid gap-5 xl:grid-cols-2">
-            <section aria-labelledby="anomaly-trend-title" className={panelClass}>
-              <h3 className="font-semibold" id="anomaly-trend-title">Activité des 14 derniers jours</h3>
-              <p className="mt-1 text-xs text-slate-400">Analyses enregistrées par jour (UTC)</p>
-              <div className="mt-4 h-64">
+          <div className="stagger grid gap-5 xl:grid-cols-5">
+            <Panel
+              className="xl:col-span-3"
+              id="anomaly-trend-title"
+              subtitle="Analyses enregistrées par jour (UTC) — un signal d’anomalie n’est pas une attaque confirmée"
+              title="Activité des 14 derniers jours"
+            >
+              <div className="mt-3 flex flex-wrap gap-4 text-xs text-slate-300">
+                <span className="flex items-center gap-2"><Swatch color={colors.normal} />Normales</span>
+                <span className="flex items-center gap-2"><Swatch color={colors.anomaly} />Signaux d’anomalie</span>
+              </div>
+              <div className="mt-3 h-64">
                 <ResponsiveContainer height="100%" width="100%">
-                  <LineChart data={summary.anomalyTrend} margin={{ top: 8, right: 12, bottom: 4, left: -16 }}>
-                    <CartesianGrid stroke="#1e293b" strokeDasharray="3 3" />
-                    <XAxis dataKey="date" tick={{ fill: '#94a3b8', fontSize: 11 }} tickFormatter={(value: string) => value.slice(5)} />
-                    <YAxis allowDecimals={false} tick={{ fill: '#94a3b8', fontSize: 11 }} />
-                    <Tooltip contentStyle={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 8 }} labelStyle={{ color: '#e2e8f0' }} />
-                    <Legend />
-                    <Line dataKey="anomalies" name="Signaux d’anomalie" stroke="#fbbf24" strokeWidth={2} dot={false} />
-                    <Line dataKey="normalPredictions" name="Normales" stroke={chartColor} strokeWidth={2} dot={false} />
-                  </LineChart>
+                  <AreaChart data={trend} margin={{ top: 8, right: 8, bottom: 0, left: -18 }}>
+                    <defs>
+                      <linearGradient id={normalGradient} x1="0" x2="0" y1="0" y2="1">
+                        <stop offset="0%" stopColor={colors.normal} stopOpacity={0.35} />
+                        <stop offset="100%" stopColor={colors.normal} stopOpacity={0} />
+                      </linearGradient>
+                      <linearGradient id={anomalyGradient} x1="0" x2="0" y1="0" y2="1">
+                        <stop offset="0%" stopColor={colors.anomaly} stopOpacity={0.4} />
+                        <stop offset="100%" stopColor={colors.anomaly} stopOpacity={0} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid stroke={colors.grid} strokeDasharray="3 3" vertical={false} />
+                    <XAxis axisLine={false} dataKey="date" tick={axisTick} tickFormatter={formatDay} tickLine={false} />
+                    <YAxis allowDecimals={false} axisLine={false} tick={axisTick} tickFormatter={formatCount} tickLine={false} />
+                    <Tooltip content={<ChartTooltip labelFormatter={formatDay} />} cursor={{ stroke: '#475569', strokeDasharray: '4 4' }} />
+                    <Area activeDot={{ r: 4, strokeWidth: 2, stroke: colors.surface }} dataKey="normalPredictions" fill={`url(#${normalGradient})`} name="Normales" stroke={colors.normal} strokeWidth={2} type="monotone" />
+                    <Area activeDot={{ r: 4, strokeWidth: 2, stroke: colors.surface }} dataKey="anomalies" fill={`url(#${anomalyGradient})`} name="Signaux d’anomalie" stroke={colors.anomaly} strokeWidth={2} type="monotone" />
+                  </AreaChart>
                 </ResponsiveContainer>
               </div>
-            </section>
+            </Panel>
 
-            <section aria-labelledby="protocol-title" className={panelClass}>
-              <h3 className="font-semibold" id="protocol-title">Flux par protocole</h3>
-              <p className="mt-1 text-xs text-slate-400">Flux réseau importés, indépendamment de leur analyse</p>
+            <Panel
+              className="xl:col-span-2"
+              id="protocol-title"
+              subtitle="Flux réseau importés, indépendamment de leur analyse"
+              title="Flux par protocole"
+            >
               {summary.protocolDistribution.length === 0
                 ? <p className="mt-8 text-sm text-slate-400">Aucun flux réseau disponible.</p>
                 : (
-                  <div className="mt-4 h-64">
+                  <div className="mt-4 h-[17.5rem]">
                     <ResponsiveContainer height="100%" width="100%">
-                      <BarChart data={summary.protocolDistribution} margin={{ top: 8, right: 12, bottom: 4, left: 0 }}>
-                        <CartesianGrid stroke="#1e293b" strokeDasharray="3 3" />
-                        <XAxis dataKey="protocol" tick={{ fill: '#94a3b8', fontSize: 11 }} />
-                        <YAxis allowDecimals={false} tick={{ fill: '#94a3b8', fontSize: 11 }} />
-                        <Tooltip contentStyle={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 8 }} />
-                        <Bar dataKey="count" name="Flux" fill={chartColor} radius={[4, 4, 0, 0]} />
+                      <BarChart data={summary.protocolDistribution} layout="vertical" margin={{ top: 4, right: 16, bottom: 0, left: 0 }}>
+                        <defs>
+                          <linearGradient id={protocolGradient} x1="0" x2="1" y1="0" y2="0">
+                            <stop offset="0%" stopColor={colors.protocol} stopOpacity={0.55} />
+                            <stop offset="100%" stopColor={colors.protocol} stopOpacity={1} />
+                          </linearGradient>
+                        </defs>
+                        <CartesianGrid horizontal={false} stroke={colors.grid} strokeDasharray="3 3" />
+                        <XAxis allowDecimals={false} axisLine={false} tick={axisTick} tickFormatter={formatCount} tickLine={false} type="number" />
+                        <YAxis axisLine={false} dataKey="protocol" tick={{ ...axisTick, fontSize: 12 }} tickFormatter={(value: string) => value.toUpperCase()} tickLine={false} type="category" width={56} />
+                        <Tooltip content={<ChartTooltip labelFormatter={(value) => value.toUpperCase()} />} cursor={{ fill: 'rgb(148 163 184 / 0.06)' }} />
+                        <Bar barSize={18} dataKey="count" fill={`url(#${protocolGradient})`} name="Flux" radius={[0, 4, 4, 0]} />
                       </BarChart>
                     </ResponsiveContainer>
                   </div>
                 )}
-            </section>
+            </Panel>
 
-            <section aria-labelledby="prediction-split-title" className={panelClass}>
-              <h3 className="font-semibold" id="prediction-split-title">Résultats des analyses</h3>
-              <p className="mt-1 text-xs text-slate-400">
-                {summary.normalPredictions} normales · {summary.anomalySignals} signaux d’anomalie, sans interprétation de gravité
-              </p>
+            <Panel
+              className="xl:col-span-2"
+              id="prediction-split-title"
+              subtitle={`${summary.normalPredictions} normales · ${summary.anomalySignals} signaux d’anomalie, sans interprétation de gravité`}
+              title="Résultats des analyses"
+            >
               {summary.totalPredictions === 0
                 ? <p className="mt-8 text-sm text-slate-400">Aucune analyse enregistrée.</p>
                 : (
-                  <div className="mt-4 h-56">
-                    <ResponsiveContainer height="100%" width="100%">
-                      <BarChart data={[
-                        { result: 'Normal', count: summary.normalPredictions },
-                        { result: 'Anomalie', count: summary.anomalySignals },
-                      ]} margin={{ top: 8, right: 12, bottom: 4, left: 0 }}>
-                        <CartesianGrid stroke="#1e293b" strokeDasharray="3 3" />
-                        <XAxis dataKey="result" tick={{ fill: '#94a3b8', fontSize: 12 }} />
-                        <YAxis allowDecimals={false} tick={{ fill: '#94a3b8', fontSize: 11 }} />
-                        <Tooltip contentStyle={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 8 }} />
-                        <Bar dataKey="count" name="Analyses" fill={chartColor} radius={[4, 4, 0, 0]} />
-                      </BarChart>
-                    </ResponsiveContainer>
+                  <div className="mt-5 flex flex-col items-center gap-6 sm:flex-row xl:flex-col 2xl:flex-row">
+                    <Donut
+                      centerLabel="analyses"
+                      centerValue={formatCount(summary.totalPredictions)}
+                      data={[
+                        { label: 'Normales', value: summary.normalPredictions, color: colors.normal },
+                        { label: 'Signaux d’anomalie', value: summary.anomalySignals, color: colors.anomaly },
+                      ]}
+                    />
+                    <div className="w-full flex-1">
+                      <Legend items={[
+                        { label: 'Normales', color: colors.normal, value: summary.normalPredictions, total: summary.totalPredictions },
+                        { label: 'Signaux d’anomalie', color: colors.anomaly, value: summary.anomalySignals, total: summary.totalPredictions },
+                      ]} />
+                    </div>
                   </div>
                 )}
-            </section>
+            </Panel>
 
-            <section aria-labelledby="alert-status-title" className={panelClass}>
-              <h3 className="font-semibold" id="alert-status-title">Alertes par statut</h3>
-              <p className="mt-1 text-xs text-slate-400">Ouvertes · en investigation · résolues</p>
-              <div className="mt-5 h-56">
-                <ResponsiveContainer height="100%" width="100%">
-                  <BarChart data={[
-                    { status: 'Ouvertes', count: summary.alerts.counts.open },
-                    { status: 'Investigation', count: summary.alerts.counts.investigating },
-                    { status: 'Résolues', count: summary.alerts.counts.resolved },
-                  ]} margin={{ top: 8, right: 12, bottom: 4, left: 0 }}>
-                    <CartesianGrid stroke="#1e293b" strokeDasharray="3 3" />
-                    <XAxis dataKey="status" tick={{ fill: '#94a3b8', fontSize: 11 }} />
-                    <YAxis allowDecimals={false} tick={{ fill: '#94a3b8', fontSize: 11 }} />
-                    <Tooltip contentStyle={{ background: '#0f172a', border: '1px solid #334155', borderRadius: 8 }} />
-                    <Bar dataKey="count" name="Alertes" fill="#f59e0b" radius={[4, 4, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            </section>
+            <Panel
+              className="xl:col-span-3"
+              id="alert-status-title"
+              subtitle="Ouvertes · en investigation · résolues"
+              title="Alertes par statut"
+            >
+              {alertTotal === 0
+                ? <p className="mt-8 text-sm text-slate-400">Aucune alerte enregistrée.</p>
+                : (
+                  <div className="mt-5 flex flex-col items-center gap-6 sm:flex-row">
+                    <Donut
+                      centerLabel="alertes"
+                      centerValue={formatCount(alertTotal)}
+                      data={[
+                        { label: 'Ouvertes', value: summary.alerts.counts.open, color: colors.open },
+                        { label: 'En investigation', value: summary.alerts.counts.investigating, color: colors.investigating },
+                        { label: 'Résolues', value: summary.alerts.counts.resolved, color: colors.resolved },
+                      ]}
+                    />
+                    <div className="w-full flex-1">
+                      <Legend items={[
+                        { label: 'Ouvertes', color: colors.open, value: summary.alerts.counts.open, total: alertTotal },
+                        { label: 'En investigation', color: colors.investigating, value: summary.alerts.counts.investigating, total: alertTotal },
+                        { label: 'Résolues', color: colors.resolved, value: summary.alerts.counts.resolved, total: alertTotal },
+                      ]} />
+                    </div>
+                  </div>
+                )}
+            </Panel>
           </div>
 
-          <section aria-labelledby="recent-analyses-title" className={panelClass}>
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h3 className="font-semibold" id="recent-analyses-title">Dernières analyses</h3>
-                <p className="mt-1 text-xs text-slate-400">Détails affichés uniquement lorsqu’ils sont enregistrés</p>
-              </div>
-              <Link className="text-sm text-cyan-300 underline underline-offset-4" to="/predictions">Voir l’historique</Link>
-            </div>
+          <Panel
+            action={<PanelLink to="/predictions">Voir l’historique</PanelLink>}
+            id="recent-analyses-title"
+            subtitle="Détails affichés uniquement lorsqu’ils sont enregistrés"
+            title="Dernières analyses"
+          >
             {summary.recentAnalyses.length === 0
               ? <p className="mt-5 text-sm text-slate-400">Aucune analyse récente.</p>
               : (
                 <div className="mt-4 overflow-x-auto">
-                  <table className="w-full min-w-[760px] text-left text-sm">
-                    <thead><tr className="border-b border-slate-800 text-xs uppercase text-slate-500">
-                      <th className="px-3 py-3 font-medium">Date</th><th className="px-3 py-3 font-medium">Source</th>
-                      <th className="px-3 py-3 font-medium">Destination</th><th className="px-3 py-3 font-medium">Protocole</th>
-                      <th className="px-3 py-3 font-medium">Score</th><th className="px-3 py-3 font-medium">Résultat</th>
+                  <table aria-labelledby="recent-analyses-title" className={`${tableClass} min-w-[760px]`}>
+                    <thead><tr className={tableHeadRowClass}>
+                      <th className={thClass} scope="col">Date</th><th className={thClass} scope="col">Source</th>
+                      <th className={thClass} scope="col">Destination</th><th className={thClass} scope="col">Protocole</th>
+                      <th className={thClass} scope="col">Score</th><th className={thClass} scope="col">Résultat</th>
                     </tr></thead>
                     <tbody>
                       {summary.recentAnalyses.map((analysis) => (
-                        <tr className="border-b border-slate-800/70 last:border-0" key={analysis.id}>
+                        <tr className={tableRowClass} key={analysis.id}>
                           <td className="whitespace-nowrap px-3 py-3 text-slate-300">{formatDate(analysis.createdAt)}</td>
-                          <td className="px-3 py-3 text-slate-300">{formatEndpoint(analysis.source)}</td>
-                          <td className="px-3 py-3 text-slate-300">{formatEndpoint(analysis.destination)}</td>
+                          <td className="px-3 py-3 font-mono text-xs text-slate-300">{formatEndpoint(analysis.source)}</td>
+                          <td className="px-3 py-3 font-mono text-xs text-slate-300">{formatEndpoint(analysis.destination)}</td>
                           <td className="px-3 py-3 uppercase text-slate-300">{analysis.protocol ?? '—'}</td>
                           <td className="px-3 py-3 font-mono text-slate-300">{analysis.result.score.toFixed(4)}</td>
                           <td className="px-3 py-3">
-                            <Link className={analysis.result.anomaly ? 'text-amber-300 underline' : 'text-emerald-300 underline'} to={`/predictions/${encodeURIComponent(analysis.id)}`}>
-                              {analysis.result.anomaly ? 'Signal d’anomalie' : 'Normal'}
+                            <Link className="inline-block rounded-full transition hover:scale-105 hover:brightness-125" to={`/predictions/${encodeURIComponent(analysis.id)}`}>
+                              <PredictionResultBadge anomaly={analysis.result.anomaly} />
                             </Link>
                           </td>
                         </tr>
@@ -221,24 +523,20 @@ export default function DashboardSummary() {
                   </table>
                 </div>
               )}
-          </section>
+          </Panel>
 
-          <section aria-labelledby="recent-alerts-title" className={panelClass}>
-            <div className="flex items-center justify-between gap-3">
-              <h3 className="font-semibold" id="recent-alerts-title">Alertes récentes</h3>
-              <Link className="text-sm text-cyan-300 underline underline-offset-4" to="/alerts">Gérer les alertes</Link>
-            </div>
+          <Panel action={<PanelLink to="/alerts">Gérer les alertes</PanelLink>} id="recent-alerts-title" title="Alertes récentes">
             {summary.alerts.recent.length === 0
               ? <p className="mt-3 text-sm text-slate-400">Aucune alerte enregistrée.</p>
-              : <ul className="mt-3 divide-y divide-slate-800">
+              : <ul className="mt-3 space-y-2">
                 {summary.alerts.recent.map((alert) => (
-                  <li className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm" key={alert.id}>
-                    <Link className="text-cyan-300 underline" to={`/alerts/${encodeURIComponent(alert.id)}`}>{alert.title}</Link>
-                    <span className="text-slate-400">{alert.priority} · {alert.status} · {formatDate(alert.createdAt)}</span>
+                  <li className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-800/80 bg-slate-950/40 px-4 py-3 text-sm transition hover:border-cyan-400/30 hover:bg-slate-900/60" key={alert.id}>
+                    <Link className="font-medium text-cyan-300 underline-offset-4 hover:underline" to={`/alerts/${encodeURIComponent(alert.id)}`}>{alert.title}</Link>
+                    <span className="flex flex-wrap items-center gap-2 text-slate-400"><AlertPriorityBadge priority={alert.priority} /><AlertStatusBadge status={alert.status} /><span className="whitespace-nowrap text-xs">{formatDate(alert.createdAt)}</span></span>
                   </li>
                 ))}
               </ul>}
-          </section>
+          </Panel>
         </>
       )}
     </section>

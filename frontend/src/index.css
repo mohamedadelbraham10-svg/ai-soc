@@ -1,15 +1,170 @@
 @import "tailwindcss";
+/* Police Inter empaquetée localement (fichiers woff2 servis par l'application) : compatible avec
+   la CSP du déploiement (font-src 'self'), aucune requête vers un service externe. */
+@import "@fontsource-variable/inter";
+
+@theme {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+
+  --animate-rise: rise 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-fade: fade 0.4s ease-out both;
+  --animate-pulse-soft: pulse-soft 2.4s ease-in-out infinite;
+
+  @keyframes rise {
+    from { opacity: 0; transform: translateY(10px); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes fade {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  @keyframes pulse-soft {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.45; transform: scale(0.85); }
+  }
+}
 
 :root {
-  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family: var(--font-sans);
+  font-feature-settings: "cv11", "ss01";
   color: #e2e8f0;
   background: #020617;
+  color-scheme: dark;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
-* { box-sizing: border-box; }
-body { margin: 0; min-width: 320px; min-height: 100vh; }
-button, input { font: inherit; }
+/* Couche « base » : les classes utilitaires de Tailwind restent prioritaires sur ces règles. */
+@layer base {
+  * { box-sizing: border-box; }
+  body { margin: 0; min-width: 320px; min-height: 100vh; }
+  button, input, select, textarea { font: inherit; }
+
+  /* Chiffres alignés dans les tableaux et indicateurs. */
+  table, dd { font-variant-numeric: tabular-nums; }
+
+  /* Focus clavier visible partout où un composant n'en définit pas. */
+  :where(a, button, input, select, textarea, summary):focus-visible {
+    outline: 2px solid rgb(34 211 238 / 0.7);
+    outline-offset: 2px;
+  }
+
+  /* Le contenu principal reçoit le focus via le lien d'évitement, sans contour. */
+  main:focus { outline: none; }
+
+  ::selection { background: rgb(34 211 238 / 0.3); color: #fff; }
+}
+
+@layer components {
+  /* Fond de l'application : halos colorés qui dérivent lentement et grille fine estompée.
+     Purement décoratif, sous le contenu, sans image ni ressource externe. */
+  .app-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    overflow: hidden;
+  }
+  .app-backdrop::before {
+    content: "";
+    position: absolute;
+    inset: -20%;
+    background:
+      radial-gradient(38rem 26rem at 18% 8%, rgb(34 211 238 / 0.13), transparent 65%),
+      radial-gradient(34rem 24rem at 88% 22%, rgb(99 102 241 / 0.11), transparent 65%),
+      radial-gradient(40rem 30rem at 60% 105%, rgb(14 165 233 / 0.09), transparent 65%);
+    animation: drift 28s ease-in-out infinite alternate;
+  }
+  .app-backdrop::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-image:
+      linear-gradient(rgb(148 163 184 / 0.05) 1px, transparent 1px),
+      linear-gradient(90deg, rgb(148 163 184 / 0.05) 1px, transparent 1px);
+    background-size: 44px 44px;
+    mask-image: radial-gradient(ellipse 80% 60% at 50% 0%, #000 30%, transparent 75%);
+  }
+
+  /* Écran de connexion : même ambiance, plus marquée. */
+  .login-backdrop {
+    background-image:
+      radial-gradient(60rem 30rem at 50% -10%, rgb(34 211 238 / 0.16), transparent 60%),
+      radial-gradient(40rem 24rem at 100% 110%, rgb(99 102 241 / 0.12), transparent 60%),
+      radial-gradient(30rem 20rem at 0% 100%, rgb(14 165 233 / 0.1), transparent 60%);
+  }
+
+  /* Panneau « verre » : fond translucide, liseré lumineux en haut, bordure qui s'éclaire au survol. */
+  .surface {
+    position: relative;
+    border: 1px solid rgb(30 41 59 / 0.9);
+    border-radius: 1rem;
+    background: linear-gradient(180deg, rgb(15 23 42 / 0.82), rgb(15 23 42 / 0.66));
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.04),
+      0 10px 30px -12px rgb(2 6 23 / 0.8);
+    backdrop-filter: blur(10px);
+    transition: border-color 0.25s ease, box-shadow 0.25s ease, transform 0.25s ease;
+  }
+  .surface-hover:hover {
+    border-color: rgb(34 211 238 / 0.28);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.06),
+      0 0 0 1px rgb(34 211 238 / 0.06),
+      0 18px 40px -16px rgb(8 145 178 / 0.35);
+  }
+
+  /* Reflet qui balaie le bouton principal au survol. */
+  .btn-shine { position: relative; overflow: hidden; isolation: isolate; }
+  .btn-shine::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: linear-gradient(115deg, transparent 30%, rgb(255 255 255 / 0.45) 50%, transparent 70%);
+    transform: translateX(-120%);
+    transition: transform 0.6s ease;
+  }
+  .btn-shine:hover:not(:disabled)::after { transform: translateX(120%); }
+
+  /* Apparition échelonnée des enfants directs (cartes, panneaux). */
+  .stagger > * { animation: rise 0.5s cubic-bezier(0.22, 1, 0.36, 1) both; }
+  .stagger > :nth-child(2) { animation-delay: 60ms; }
+  .stagger > :nth-child(3) { animation-delay: 120ms; }
+  .stagger > :nth-child(4) { animation-delay: 180ms; }
+  .stagger > :nth-child(5) { animation-delay: 240ms; }
+  .stagger > :nth-child(6) { animation-delay: 300ms; }
+  .stagger > :nth-child(n + 7) { animation-delay: 360ms; }
+
+  /* Texte en dégradé pour les titres de marque. */
+  .text-gradient {
+    background: linear-gradient(90deg, #a5f3fc, #22d3ee 45%, #818cf8);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+}
+
+/* Déclarée hors de @theme pour être toujours émise (utilisée par .stagger). */
+@keyframes rise {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes drift {
+  from { transform: translate3d(0, 0, 0) rotate(0deg); }
+  to { transform: translate3d(-3%, 2%, 0) rotate(4deg); }
+}
+
+/* Barres de défilement sobres (navigateurs Chromium et Firefox). */
+* { scrollbar-color: #334155 transparent; scrollbar-width: thin; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

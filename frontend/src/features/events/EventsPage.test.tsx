@@ -64,7 +64,7 @@ async function openEvents(role: 'admin' | 'analyst' | 'viewer') {
   setupApp(role);
   const user = userEvent.setup();
   render(<App />);
-  await user.click(await screen.findByRole('link', { name: 'Consulter les événements' }));
+  await user.click(await screen.findByRole('link', { name: 'Événements' }));
   return user;
 }
 
@@ -88,7 +88,7 @@ describe('page Événements', () => {
     const fetchMock = setupApp('analyst');
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await screen.findByRole('link', { name: 'Consulter les événements' }));
+    await user.click(await screen.findByRole('link', { name: 'Événements' }));
     await screen.findByText('192.0.2.10:50123');
     await user.click(screen.getByRole('link', { name: 'Consulter' }));
     await user.click(await screen.findByRole('button', { name: 'Analyser' }));
@@ -106,7 +106,7 @@ describe('page Événements', () => {
     setupApp('viewer', undefined, true);
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await screen.findByRole('link', { name: 'Consulter les événements' }));
+    await user.click(await screen.findByRole('link', { name: 'Événements' }));
     await screen.findByText('192.0.2.10:50123');
     await user.click(screen.getByRole('link', { name: 'Consulter' }));
 
@@ -123,7 +123,7 @@ describe('page Événements', () => {
     setupApp('viewer', fetchList);
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await screen.findByRole('link', { name: 'Consulter les événements' }));
+    await user.click(await screen.findByRole('link', { name: 'Événements' }));
     expect(screen.getByRole('status')).toHaveTextContent('Chargement des événements');
     finishList(response(200, { events: [], nextCursor: null }));
     expect(await screen.findByText('Aucun événement ne correspond aux filtres.')).toBeInTheDocument();
@@ -133,7 +133,7 @@ describe('page Événements', () => {
     const user = userEvent.setup();
     setupApp('analyst', () => response(503, { error: { message: 'Service indisponible' } }));
     render(<App />);
-    await user.click(await screen.findByRole('link', { name: 'Consulter les événements' }));
+    await user.click(await screen.findByRole('link', { name: 'Événements' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Service indisponible');
   });
 
@@ -144,7 +144,7 @@ describe('page Événements', () => {
       .mockResolvedValueOnce(response(200, { events: [], nextCursor: null })));
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await screen.findByRole('link', { name: 'Consulter les événements' }));
+    await user.click(await screen.findByRole('link', { name: 'Événements' }));
     await screen.findByText('192.0.2.10:50123');
 
     await user.selectOptions(screen.getByLabelText('Profil'), 'network-flow-v1');
@@ -168,7 +168,7 @@ describe('page Événements', () => {
       .mockResolvedValueOnce(response(200, { events: [], nextCursor: null })));
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await screen.findByRole('link', { name: 'Consulter les événements' }));
+    await user.click(await screen.findByRole('link', { name: 'Événements' }));
     await screen.findByText('192.0.2.10:50123');
     await user.click(screen.getByRole('button', { name: 'Charger plus' }));
 
@@ -202,7 +202,7 @@ describe('page Événements', () => {
     const fetchMock = setupApp('viewer');
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await screen.findByRole('link', { name: 'Consulter les événements' }));
+    await user.click(await screen.findByRole('link', { name: 'Événements' }));
     await screen.findByText('192.0.2.10:50123');
     const beforeSubmit = fetchMock.mock.calls.filter(([url]) => String(url).startsWith('/api/v1/events?')).length;
 

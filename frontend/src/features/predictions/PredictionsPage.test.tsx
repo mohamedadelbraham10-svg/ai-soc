@@ -52,7 +52,7 @@ async function openPredictions(role: 'admin' | 'analyst' | 'viewer') {
   setupApp(role);
   const user = userEvent.setup();
   render(<App />);
-  await user.click(await screen.findByRole('link', { name: 'Consulter les prédictions' }));
+  await user.click(await screen.findByRole('link', { name: 'Prédictions' }));
   return user;
 }
 
@@ -76,7 +76,7 @@ describe('page Prédictions', () => {
     setupApp('viewer', () => new Promise((resolve) => { finishList = resolve; }));
     const user = userEvent.setup();
     const firstRender = render(<App />);
-    await user.click(await screen.findByRole('link', { name: 'Consulter les prédictions' }));
+    await user.click(await screen.findByRole('link', { name: 'Prédictions' }));
     expect(screen.getByRole('status')).toHaveTextContent('Chargement des prédictions');
     finishList(response(200, { items: [], nextCursor: null }));
     expect(await screen.findByText('Aucune prédiction ne correspond aux filtres.')).toBeInTheDocument();
@@ -87,7 +87,7 @@ describe('page Prédictions', () => {
     setupApp('analyst', () => response(503, { error: { message: 'Stockage indisponible' } }));
     render(<App />);
     const errorUser = userEvent.setup();
-    await errorUser.click(await screen.findByRole('link', { name: 'Consulter les prédictions' }));
+    await errorUser.click(await screen.findByRole('link', { name: 'Prédictions' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Stockage indisponible');
   });
 
@@ -115,7 +115,7 @@ describe('page Prédictions', () => {
     const user = userEvent.setup();
     window.history.replaceState({}, '', '/');
     render(<App />);
-    await user.click(await screen.findByRole('link', { name: 'Consulter les prédictions' }));
+    await user.click(await screen.findByRole('link', { name: 'Prédictions' }));
     await screen.findByRole('cell', { name: 'Normal' });
     await user.click(screen.getAllByRole('button', { name: 'Supprimer' })[0]);
     expect(await screen.findByText('Prédiction supprimée de l’historique.')).toBeInTheDocument();
@@ -140,7 +140,7 @@ describe('page Prédictions', () => {
     });
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await screen.findByRole('link', { name: 'Consulter les prédictions' }));
+    await user.click(await screen.findByRole('link', { name: 'Prédictions' }));
     await screen.findByRole('cell', { name: 'Normal' });
     await user.click(screen.getByRole('button', { name: 'Charger plus' }));
     expect(await screen.findByRole('cell', { name: 'Signal d’anomalie' })).toBeInTheDocument();
@@ -162,7 +162,7 @@ describe('page Prédictions', () => {
     });
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await screen.findByRole('link', { name: 'Consulter les prédictions' }));
+    await user.click(await screen.findByRole('link', { name: 'Prédictions' }));
     await screen.findByRole('cell', { name: 'Normal' });
     await user.click(screen.getByRole('button', { name: 'Charger plus' }));
 

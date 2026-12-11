@@ -159,7 +159,7 @@ describe('gestion des alertes', () => {
     const user = userEvent.setup();
     render(<App />);
 
-    await user.click(await screen.findByRole('link', { name: 'Gérer les alertes' }));
+    await user.click(await screen.findByRole('link', { name: 'Alertes' }));
     expect(await screen.findByRole('heading', { name: 'Gestion des alertes' })).toBeInTheDocument();
     expect(await screen.findByText('Signal d’anomalie réseau')).toBeInTheDocument();
     expect(screen.getAllByText('Élevée')).toHaveLength(2);

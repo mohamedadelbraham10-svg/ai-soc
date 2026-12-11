@@ -3,6 +3,9 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { ApiError } from '../../lib/api';
 import { deletePrediction, fetchPredictions, type PredictionFilters, type PredictionRecord } from './predictionsApi';
 import { useAuth } from '../../lib/auth';
+import { PageHeader } from '../../components/ui';
+import { buttonDangerSmall, buttonPrimary, buttonSecondary, inputClass, labelClass, tableClass, tableHeadRowClass, tableRowClass, thClass } from '../../components/styles';
+import { PredictionResultBadge } from '../../components/badges';
 
 function formatDate(value: string): string {
   return new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(value));
@@ -125,93 +128,88 @@ export default function PredictionsPage() {
   }
 
   return (
-    <main className="min-h-screen bg-slate-950 px-4 py-8 text-slate-100 sm:px-6">
-      <div className="mx-auto max-w-6xl">
-        <Link className="text-sm text-cyan-300 underline" to="/">Retour à l’accueil</Link>
-        <header className="mt-4">
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-cyan-400">AI-SOC · Sprint 3</p>
-          <h1 className="mt-2 text-3xl font-semibold">Prédictions</h1>
-          <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-400">
-            Historique des analyses. Un signal d’anomalie décrit un comportement atypique selon le modèle et ne confirme pas une attaque.
-          </p>
-        </header>
+    <div className="mx-auto max-w-6xl">
+      <PageHeader
+        eyebrow="Analyse IA"
+        title="Prédictions"
+        description={<p>Historique des analyses. Un signal d’anomalie décrit un comportement atypique selon le modèle et ne confirme pas une attaque.</p>}
+      />
 
-        <section aria-labelledby="prediction-filters-title" className="mt-7 rounded-2xl border border-slate-800 bg-slate-900 p-5 sm:p-6">
-          <h2 className="text-lg font-semibold" id="prediction-filters-title">Filtres</h2>
-          <form className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3" key={formRevision} onSubmit={submitFilters}>
-            <label className="text-sm" htmlFor="prediction-event-id">Identifiant de l’événement
-              <input className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" defaultValue={filters.eventId ?? ''} id="prediction-event-id" maxLength={24} minLength={24} name="eventId" pattern="[A-Fa-f0-9]{24}" />
-            </label>
-            <label className="text-sm" htmlFor="prediction-import-id">Identifiant d’import
-              <input className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" defaultValue={filters.importId ?? ''} id="prediction-import-id" maxLength={24} minLength={24} name="importId" pattern="[A-Fa-f0-9]{24}" />
-            </label>
-            <label className="text-sm" htmlFor="prediction-anomaly">Résultat
-              <select className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" defaultValue={filters.anomaly ?? ''} id="prediction-anomaly" name="anomaly">
-                <option value="">Tous</option><option value="false">Normal</option><option value="true">Signal d’anomalie</option>
-              </select>
-            </label>
-            <label className="text-sm" htmlFor="prediction-from">Après le
-              <input className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" id="prediction-from" name="from" type="datetime-local" />
-            </label>
-            <label className="text-sm" htmlFor="prediction-to">Avant le
-              <input className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" id="prediction-to" name="to" type="datetime-local" />
-            </label>
-            <div className="flex items-end gap-3">
-              <button className="rounded-lg bg-cyan-400 px-4 py-2 font-semibold text-slate-950 hover:bg-cyan-300" type="submit">Appliquer</button>
-              <button className="rounded-lg border border-slate-700 px-4 py-2 text-sm hover:border-slate-500" onClick={resetFilters} type="button">Effacer</button>
-            </div>
-          </form>
-          {filterError && <p className="mt-3 text-sm text-rose-300" role="alert">{filterError}</p>}
-          {successMessage && <p className="mt-3 text-sm text-emerald-300" role="status">{successMessage}</p>}
-        </section>
+      <section aria-labelledby="prediction-filters-title" className="mt-7 surface p-5 sm:p-6">
+        <h2 className="text-lg font-semibold" id="prediction-filters-title">Filtres</h2>
+        <form className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3" key={formRevision} onSubmit={submitFilters}>
+          <label className={labelClass} htmlFor="prediction-event-id">Identifiant de l’événement
+            <input className={inputClass} defaultValue={filters.eventId ?? ''} id="prediction-event-id" maxLength={24} minLength={24} name="eventId" pattern="[A-Fa-f0-9]{24}" />
+          </label>
+          <label className={labelClass} htmlFor="prediction-import-id">Identifiant d’import
+            <input className={inputClass} defaultValue={filters.importId ?? ''} id="prediction-import-id" maxLength={24} minLength={24} name="importId" pattern="[A-Fa-f0-9]{24}" />
+          </label>
+          <label className={labelClass} htmlFor="prediction-anomaly">Résultat
+            <select className={inputClass} defaultValue={filters.anomaly ?? ''} id="prediction-anomaly" name="anomaly">
+              <option value="">Tous</option><option value="false">Normal</option><option value="true">Signal d’anomalie</option>
+            </select>
+          </label>
+          <label className={labelClass} htmlFor="prediction-from">Après le
+            <input className={inputClass} id="prediction-from" name="from" type="datetime-local" />
+          </label>
+          <label className={labelClass} htmlFor="prediction-to">Avant le
+            <input className={inputClass} id="prediction-to" name="to" type="datetime-local" />
+          </label>
+          <div className="flex items-end gap-3">
+            <button className={buttonPrimary} type="submit">Appliquer</button>
+            <button className={buttonSecondary} onClick={resetFilters} type="button">Effacer</button>
+          </div>
+        </form>
+        {filterError && <p className="mt-3 text-sm text-rose-300" role="alert">{filterError}</p>}
+        {successMessage && <p className="mt-3 text-sm text-emerald-300" role="status">{successMessage}</p>}
+      </section>
 
-        <section aria-labelledby="prediction-list-title" className="mt-6 rounded-2xl border border-slate-800 bg-slate-900 p-5 sm:p-6">
-          <h2 className="text-lg font-semibold" id="prediction-list-title">Historique des prédictions</h2>
-          {loading && <p className="mt-4 text-sm text-slate-400" role="status">Chargement des prédictions…</p>}
-          {!loading && error && <p className="mt-4 text-sm text-rose-300" role="alert">{error}</p>}
-          {!loading && !error && predictions.length === 0 && <p className="mt-4 text-sm text-slate-400">Aucune prédiction ne correspond aux filtres.</p>}
-          {!loading && predictions.length > 0 && (
-            <div className="mt-4 overflow-x-auto">
-              <table className="w-full min-w-[1020px] border-collapse text-left text-sm">
-                <thead><tr className="border-b border-slate-800 text-slate-400">
-                  <th className="px-3 py-3 font-medium">Événement</th><th className="px-3 py-3 font-medium">Résultat</th>
-                  <th className="px-3 py-3 font-medium">Score</th><th className="px-3 py-3 font-medium">Seuil</th>
-                  <th className="px-3 py-3 font-medium">Modèle</th><th className="px-3 py-3 font-medium">Version</th>
-                  <th className="px-3 py-3 font-medium">Date</th><th className="px-3 py-3 font-medium">Utilisateur</th><th className="px-3 py-3 font-medium">Détail</th>{canDelete && <th className="px-3 py-3 font-medium">Action</th>}
-                </tr></thead>
-                <tbody>
-                  {predictions.map((item) => (
-                    <tr className="border-b border-slate-800/80" key={item.id}>
-                      <td className="px-3 py-3"><Link className="text-cyan-300 underline" to={`/events?eventId=${encodeURIComponent(item.eventId)}`}>{item.eventId}</Link></td>
-                      <td className="px-3 py-3">{item.result.anomaly ? 'Signal d’anomalie' : 'Normal'}</td>
-                      <td className="px-3 py-3">{formatScore(item.result.score)}</td>
-                      <td className="px-3 py-3">{formatScore(item.result.threshold)}</td>
-                      <td className="px-3 py-3">{item.model}</td>
-                      <td className="px-3 py-3">{item.modelVersion}</td>
-                      <td className="px-3 py-3">{formatDate(item.createdAt)}</td>
-                      <td className="px-3 py-3 break-all">{item.triggeredBy}</td>
-                      <td className="px-3 py-3"><Link className="text-cyan-300 underline" to={`/predictions/${encodeURIComponent(item.id)}`}>Consulter</Link></td>
-                      {canDelete && (
-                        <td className="px-3 py-3">
-                          <button
-                            className="rounded border border-rose-700 px-3 py-1.5 text-xs text-rose-300 hover:border-rose-500 disabled:opacity-50"
-                            disabled={deletingId === item.id}
-                            onClick={() => void removePrediction(item)}
-                            type="button"
-                          >
-                            {deletingId === item.id ? 'Suppression…' : 'Supprimer'}
-                          </button>
-                        </td>
-                      )}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              {nextCursor && <button className="mt-4 rounded-lg border border-slate-700 px-4 py-2 text-sm hover:border-slate-500 disabled:opacity-60" disabled={loadingMore} onClick={loadMore} type="button">{loadingMore ? 'Chargement…' : 'Charger plus'}</button>}
-            </div>
-          )}
-        </section>
-      </div>
-    </main>
+      <section aria-labelledby="prediction-list-title" className="mt-6 surface p-5 sm:p-6">
+        <h2 className="text-lg font-semibold" id="prediction-list-title">Historique des prédictions</h2>
+        {loading && <p className="mt-4 text-sm text-slate-400" role="status">Chargement des prédictions…</p>}
+        {!loading && error && <p className="mt-4 text-sm text-rose-300" role="alert">{error}</p>}
+        {!loading && !error && predictions.length === 0 && <p className="mt-4 text-sm text-slate-400">Aucune prédiction ne correspond aux filtres.</p>}
+        {!loading && predictions.length > 0 && (
+          <div className="mt-4 overflow-x-auto">
+            <table aria-label="Historique des prédictions" className={`${tableClass} min-w-[1020px]`}>
+              <thead><tr className={tableHeadRowClass}>
+                <th className={thClass} scope="col">Événement</th><th className={thClass} scope="col">Résultat</th>
+                <th className={thClass} scope="col">Score</th><th className={thClass} scope="col">Seuil</th>
+                <th className={thClass} scope="col">Modèle</th><th className={thClass} scope="col">Version</th>
+                <th className={thClass} scope="col">Date</th><th className={thClass} scope="col">Utilisateur</th><th className={thClass} scope="col">Détail</th>{canDelete && <th className={thClass} scope="col">Action</th>}
+              </tr></thead>
+              <tbody>
+                {predictions.map((item) => (
+                  <tr className={tableRowClass} key={item.id}>
+                    <td className="px-3 py-3"><Link className="text-cyan-300 underline" to={`/events?eventId=${encodeURIComponent(item.eventId)}`}>{item.eventId}</Link></td>
+                    <td className="px-3 py-3"><PredictionResultBadge anomaly={item.result.anomaly} /></td>
+                    <td className="px-3 py-3">{formatScore(item.result.score)}</td>
+                    <td className="px-3 py-3">{formatScore(item.result.threshold)}</td>
+                    <td className="px-3 py-3">{item.model}</td>
+                    <td className="px-3 py-3">{item.modelVersion}</td>
+                    <td className="px-3 py-3">{formatDate(item.createdAt)}</td>
+                    <td className="px-3 py-3 break-all">{item.triggeredBy}</td>
+                    <td className="px-3 py-3"><Link className="text-cyan-300 underline" to={`/predictions/${encodeURIComponent(item.id)}`}>Consulter</Link></td>
+                    {canDelete && (
+                      <td className="px-3 py-3">
+                        <button
+                          className={buttonDangerSmall}
+                          disabled={deletingId === item.id}
+                          onClick={() => void removePrediction(item)}
+                          type="button"
+                        >
+                          {deletingId === item.id ? 'Suppression…' : 'Supprimer'}
+                        </button>
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {nextCursor && <button className={`${buttonSecondary} mt-4`} disabled={loadingMore} onClick={loadMore} type="button">{loadingMore ? 'Chargement…' : 'Charger plus'}</button>}
+          </div>
+        )}
+      </section>
+    </div>
   );
 }
