@@ -96,53 +96,71 @@ testSuite('cycle de vie persistant des alertes dans MongoDB', () => {
       assignedTo: disabledAnalyst._id,
       changedBy: creator._id,
       changedByName: creator.displayName,
+      actorRole: 'admin',
     })).rejects.toMatchObject({ code: 'INVALID_ASSIGNEE' });
     await alerts.assign({
       id: alertObjectId,
       assignedTo: firstAnalyst._id,
       changedBy: creator._id,
       changedByName: creator.displayName,
+      actorRole: 'admin',
     });
-    await alerts.assign({
+    // Mission 24 (V-04) : un analyste ne réaffecte plus une alerte à un collègue ; la
+    // réaffectation est faite par l'administrateur (avant : par firstAnalyst).
+    await expect(alerts.assign({
       id: alertObjectId,
       assignedTo: secondAnalyst._id,
       changedBy: firstAnalyst._id,
       changedByName: firstAnalyst.displayName,
+      actorRole: 'analyst',
+    })).rejects.toMatchObject({ code: 'ASSIGNMENT_FORBIDDEN' });
+    await alerts.assign({
+      id: alertObjectId,
+      assignedTo: secondAnalyst._id,
+      changedBy: creator._id,
+      changedByName: creator.displayName,
+      actorRole: 'admin',
     });
     await alerts.updateStatus({
       id: alertObjectId,
       status: 'investigating',
       changedBy: secondAnalyst._id,
       changedByName: secondAnalyst.displayName,
+      actorRole: 'analyst',
     });
     await alerts.addComment({
       id: alertObjectId,
       text: 'Analyse complémentaire.',
       authorId: secondAnalyst._id,
       authorName: secondAnalyst.displayName,
+      actorRole: 'analyst',
     });
     await alerts.updateStatus({
       id: alertObjectId,
       status: 'resolved',
       changedBy: secondAnalyst._id,
       changedByName: secondAnalyst.displayName,
+      actorRole: 'analyst',
     });
     await expect(alerts.addComment({
       id: alertObjectId,
       text: 'Ne doit pas être ajouté après résolution.',
       authorId: secondAnalyst._id,
       authorName: secondAnalyst.displayName,
+      actorRole: 'analyst',
     })).rejects.toMatchObject({ code: 'ALERT_RESOLVED' });
     await expect(alerts.updateStatus({
       id: alertObjectId,
       status: 'open',
       changedBy: creator._id,
       changedByName: creator.displayName,
+      actorRole: 'admin',
     })).rejects.toMatchObject({ code: 'ALERT_RESOLVED' });
     await alerts.reopen({
       id: alertObjectId,
       changedBy: creator._id,
       changedByName: creator.displayName,
+      actorRole: 'admin',
     });
 
     const persisted = await db.collection('alerts').findOne({ _id: alertObjectId });
@@ -152,7 +170,7 @@ testSuite('cycle de vie persistant des alertes dans MongoDB', () => {
       eventId,
       status: 'investigating',
       assignedTo: secondAnalyst._id,
-      assignedBy: firstAnalyst._id,
+      assignedBy: creator._id,
     });
     expect(persisted?.assignedAt).toBeInstanceOf(Date);
     expect(detail?.history.map(({ action }) => action)).toEqual([

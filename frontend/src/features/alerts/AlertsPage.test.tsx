@@ -26,10 +26,15 @@ const alert = {
   resolvedAt: null,
 };
 
-function setup(role: 'admin' | 'analyst' | 'viewer', initialPath = '/alerts', initialStatus: AlertStatus = 'open') {
+function setup(
+  role: 'admin' | 'analyst' | 'viewer',
+  initialPath = '/alerts',
+  initialStatus: AlertStatus = 'open',
+  initialAssignee: string | null = null,
+) {
   window.history.replaceState({}, '', initialPath);
   let currentStatus = initialStatus;
-  let assignedTo: string | null = null;
+  let assignedTo: string | null = initialAssignee;
   let comments: AlertCommentRecord[] = [];
   let failStatus: { code: string; message: string } | null = null;
   let history: AlertHistoryRecord[] = [{
@@ -199,7 +204,9 @@ describe('gestion des alertes', () => {
   });
 
   it('permet d’ajouter un commentaire et d’affecter un analyste', async () => {
-    const { fetchMock } = setup('analyst', `/alerts/${alert.id}`);
+    // Mission 24 (V-04) : affecter l'alerte à un autre analyste est réservé aux administrateurs
+    // (avant : scénario joué par un analyste).
+    const { fetchMock } = setup('admin', `/alerts/${alert.id}`);
     const user = userEvent.setup();
     render(<App />);
 
@@ -272,5 +279,43 @@ describe('gestion des alertes', () => {
     await user.click(screen.getByRole('button', { name: 'Mettre à jour le statut' }));
     expect(await screen.findByText('Cette alerte est résolue : rouvrez-la avant de la modifier ou de la commenter.'))
       .toBeInTheDocument();
+  });
+
+  it('Mission 24 (V-04) : sur l’alerte d’un collègue, un analyste peut seulement commenter', async () => {
+    const { fetchMock } = setup('analyst', `/alerts/${alert.id}`, 'open', 'analyst-id');
+    const user = userEvent.setup();
+    render(<App />);
+
+    await screen.findByRole('heading', { name: 'Signal d’anomalie réseau' });
+    expect(await screen.findByText(/seuls cet analyste et les administrateurs peuvent en changer le statut/)).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Actions analyste' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Affectation')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Mettre à jour le statut' })).not.toBeInTheDocument();
+
+    await user.type(screen.getByLabelText('Commentaire d’investigation'), 'Avis d’un collègue.');
+    await user.click(screen.getByRole('button', { name: 'Ajouter un commentaire' }));
+    expect(await screen.findByText('Avis d’un collègue.')).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith(
+      `/api/v1/alerts/${alert.id}/comments`,
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({ text: 'Avis d’un collègue.' }) }),
+    );
+  });
+
+  it('Mission 24 (V-04) : un viewer ne voit ni actions ni formulaire de commentaire', async () => {
+    setup('viewer', `/alerts/${alert.id}`, 'open', 'analyst-id');
+    render(<App />);
+
+    await screen.findByRole('heading', { name: 'Signal d’anomalie réseau' });
+    expect(screen.queryByRole('heading', { name: 'Actions analyste' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Commentaire d’investigation')).not.toBeInTheDocument();
+  });
+
+  it('Mission 24 (V-04) : sur une alerte libre, un analyste ne peut l’affecter qu’à lui-même', async () => {
+    setup('analyst', `/alerts/${alert.id}`);
+    render(<App />);
+
+    await screen.findByRole('heading', { name: 'Actions analyste' });
+    const options = Array.from((screen.getByLabelText('Affectation') as HTMLSelectElement).options).map((option) => option.value);
+    expect(options).toEqual(['']);
   });
 });

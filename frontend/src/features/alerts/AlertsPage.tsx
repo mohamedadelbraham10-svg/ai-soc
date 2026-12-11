@@ -7,6 +7,9 @@ import {
   ALERTS_PAGE_SIZE,
   addAlertComment,
   assignAlert,
+  assignmentChoices,
+  canCommentAlert,
+  canModifyAlert,
   type AlertCommentRecord,
   fetchAlert,
   fetchAlertAssignees,
@@ -346,6 +349,8 @@ function AlertDetailPage({ alertId }: { alertId: string }) {
     </main>;
   }
   const assigneeName = assignees.find((item) => item.id === alert.assignedTo)?.displayName ?? 'Non affectée';
+  // Mission 24 (V-04) : les actions ne sont proposées qu'à l'analyste affecté et aux administrateurs.
+  const mayModify = canEdit && canModifyAlert(user, alert);
   const statusOptions: AlertStatus[] = alert.status === 'open'
     ? ['open', 'investigating', 'resolved']
     : alert.status === 'investigating' ? ['investigating', 'open', 'resolved'] : ['resolved'];
@@ -399,7 +404,13 @@ function AlertDetailPage({ alertId }: { alertId: string }) {
           </section>
         </div>
 
-        {canEdit && (
+        {canEdit && !mayModify && (
+          <p className={`${panelClass} mt-5 text-sm text-amber-300`} role="status">
+            Cette alerte est affectée à {assignees.find((item) => item.id === alert.assignedTo)?.displayName ?? 'un autre compte'} : seuls cet analyste et les administrateurs peuvent en changer le statut ou l’affectation. Vous pouvez la commenter.
+          </p>
+        )}
+
+        {mayModify && (
           <section aria-labelledby="alert-actions-heading" className={`${panelClass} mt-5`}>
             <h2 className="font-semibold" id="alert-actions-heading">Actions analyste</h2>
             <div className="mt-4 grid gap-4 sm:grid-cols-2">
@@ -426,7 +437,7 @@ function AlertDetailPage({ alertId }: { alertId: string }) {
                 <label className="block text-sm text-slate-300">Affectation
                   <select className={inputClass} onChange={(input) => setSelectedAnalyst(input.target.value)} value={selectedAnalyst}>
                     <option value="">Non affectée</option>
-                    {assignees.map((item) => <option key={item.id} value={item.id}>{item.displayName} · {item.role}</option>)}
+                    {assignmentChoices(user, assignees).map((item) => <option key={item.id} value={item.id}>{item.displayName} · {item.role}</option>)}
                   </select>
                 </label>
                 <button className="mt-3 rounded-lg border border-slate-600 px-4 py-2 text-sm font-semibold text-slate-100 disabled:opacity-50" disabled={saving || selectedAnalyst === (alert.assignedTo ?? '')} onClick={saveAssignment} type="button">
@@ -434,13 +445,19 @@ function AlertDetailPage({ alertId }: { alertId: string }) {
                 </button>
               </div>
             </div>
+          </section>
+        )}
+
+        {/* Mission 24 (V-04) : tout analyste et tout administrateur commente, même l'alerte d'un collègue. */}
+        {canCommentAlert(user) && (
+          <section aria-label="Ajouter un commentaire" className={`${panelClass} mt-5`}>
             {alert.status === 'resolved' ? (
-              <p className="mt-5 text-sm text-slate-400">
+              <p className="text-sm text-slate-400">
                 Les commentaires sont désactivés sur une alerte résolue. Rouvrez l’alerte pour ajouter un commentaire.
               </p>
             ) : (
               <>
-                <label className="mt-5 block text-sm text-slate-300">Commentaire d’investigation
+                <label className="block text-sm text-slate-300">Commentaire d’investigation
                   <textarea className={`${inputClass} min-h-20`} maxLength={2000} onChange={(input) => setComment(input.target.value)} value={comment} />
                 </label>
                 <button className="mt-3 rounded-lg border border-slate-600 px-4 py-2 text-sm font-semibold text-slate-100 disabled:opacity-50" disabled={saving || !comment.trim()} onClick={saveComment} type="button">

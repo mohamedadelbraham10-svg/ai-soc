@@ -1,4 +1,5 @@
 import { apiRequest } from '../../lib/api';
+import type { SessionUser } from '../../lib/auth';
 
 export type AlertStatus = 'open' | 'investigating' | 'resolved';
 export type AlertPriority = 'low' | 'medium' | 'high' | 'critical';
@@ -151,6 +152,29 @@ export async function reopenAlert(alertId: string): Promise<AlertRecord> {
  */
 export const ALERTS_PAGE_SIZE = 20;
 export const ALERTS_MAX_PAGE = 10_000 / ALERTS_PAGE_SIZE;
+
+/**
+ * Mission 24 (V-04) : même règle que l'API, qui reste seule juge. Statut, affectation et
+ * réouverture : un administrateur sur toute alerte ; un analyste sur une alerte non affectée ou
+ * affectée à lui-même ; un viewer, jamais. Les commentaires sont ouverts à tout analyste et
+ * administrateur (voir canCommentAlert).
+ */
+export function canModifyAlert(user: Pick<SessionUser, 'id' | 'role'> | null, alert: Pick<AlertRecord, 'assignedTo'>): boolean {
+  if (user?.role === 'admin') return true;
+  if (user?.role !== 'analyst') return false;
+  return alert.assignedTo === null || alert.assignedTo === user.id;
+}
+
+/** Commentaire : tout analyste ou administrateur, quelle que soit l'affectation (pas un viewer). */
+export function canCommentAlert(user: Pick<SessionUser, 'role'> | null): boolean {
+  return user?.role === 'admin' || user?.role === 'analyst';
+}
+
+/** Analystes proposés à l'affectation : tous pour un administrateur, soi-même pour un analyste. */
+export function assignmentChoices(user: Pick<SessionUser, 'id' | 'role'> | null, assignees: AlertAssignee[]): AlertAssignee[] {
+  if (user?.role === 'admin') return assignees;
+  return assignees.filter((assignee) => assignee.id === user?.id);
+}
 
 export function hasNextAlertsPage(page: number, totalPages: number): boolean {
   return page < totalPages && page < ALERTS_MAX_PAGE;

@@ -125,6 +125,21 @@ export type AlertAssignee = {
   role: 'analyst';
 };
 
+/**
+ * Mission 24 (V-04) : rôle de l'auteur d'une modification. Un administrateur modifie toute alerte ;
+ * un analyste seulement une alerte non affectée ou affectée à lui-même (statut, affectation,
+ * réouverture) ; tout analyste peut commenter. Le contrôle est fait par le dépôt, dans la mise à
+ * jour conditionnelle : il porte sur l'état réellement modifié.
+ */
+export type AlertActorRole = 'admin' | 'analyst';
+
+/** Résultat d'une modification : l'alerte modifiée et l'état qui la précédait (journal de sécurité). */
+export type AlertMutation = {
+  alert: AlertDto;
+  previousStatus: AlertStatus;
+  previousAssigneeId: string | null;
+};
+
 export interface AlertsStore {
   ensureIndexes(): Promise<void>;
   createFromPrediction(input: {
@@ -146,26 +161,30 @@ export interface AlertsStore {
     status: AlertStatus;
     changedBy: ObjectId;
     changedByName: string;
+    actorRole: AlertActorRole;
     comment?: string;
     justification?: string;
-  }): Promise<AlertDto | null>;
+  }): Promise<AlertMutation | null>;
   assign(input: {
     id: ObjectId;
     assignedTo: ObjectId | null;
     changedBy: ObjectId;
     changedByName: string;
-  }): Promise<AlertDto | null>;
+    actorRole: AlertActorRole;
+  }): Promise<AlertMutation | null>;
   addComment(input: {
     id: ObjectId;
     text: string;
     authorId: ObjectId;
     authorName: string;
-  }): Promise<AlertDto | null>;
+    actorRole: AlertActorRole;
+  }): Promise<AlertMutation | null>;
   reopen(input: {
     id: ObjectId;
     changedBy: ObjectId;
     changedByName: string;
-  }): Promise<AlertDto | null>;
+    actorRole: AlertActorRole;
+  }): Promise<AlertMutation | null>;
   isAssignableAnalyst(id: ObjectId): Promise<boolean>;
   listAssignees(): Promise<AlertAssignee[]>;
 }
@@ -176,7 +195,9 @@ export type AlertWorkflowErrorCode =
   | 'ALERT_NOT_RESOLVED'
   | 'ALERT_RESOLVED'
   | 'NO_CHANGE'
-  | 'INVALID_ASSIGNEE';
+  | 'INVALID_ASSIGNEE'
+  | 'ALERT_ASSIGNED_TO_OTHER'
+  | 'ASSIGNMENT_FORBIDDEN';
 
 export class AlertWorkflowError extends Error {
   constructor(readonly code: AlertWorkflowErrorCode) {

@@ -1,11 +1,13 @@
 import { ObjectId, type Collection, type Db, type Filter } from 'mongodb';
 import type {
+  AlertActorRole,
   AlertCommentDto,
   AlertAssignee,
   AlertDocument,
   AlertDto,
   AlertHistoryDto,
   AlertListOptions,
+  AlertMutation,
   AlertPage,
   AlertStats,
   AlertStatus,
@@ -177,10 +179,12 @@ export class AlertsRepository implements AlertsStore {
     status: AlertStatus;
     changedBy: ObjectId;
     changedByName: string;
+    actorRole: AlertActorRole;
     comment?: string;
     justification?: string;
-  }): Promise<AlertDto | null> {
+  }): Promise<AlertMutation | null> {
     return this.updateWithHistory(input.id, (document, changedAt) => {
+      assertMayModify(document, input.changedBy, input.actorRole);
       // Mission 22B : une alerte résolue ne se modifie plus (code dédié) ; seule la réouverture est possible.
       if (document.status === 'resolved') throw new WorkflowError('ALERT_RESOLVED');
       if (document.status === input.status) throw new WorkflowError('INVALID_TRANSITION');
@@ -220,11 +224,18 @@ export class AlertsRepository implements AlertsStore {
     assignedTo: ObjectId | null;
     changedBy: ObjectId;
     changedByName: string;
-  }): Promise<AlertDto | null> {
+    actorRole: AlertActorRole;
+  }): Promise<AlertMutation | null> {
+    // Mission 24 (V-04) : un analyste ne peut que prendre l'alerte pour lui-même ou la libérer ;
+    // l'affectation à un autre analyste est réservée aux administrateurs.
+    if (input.actorRole !== 'admin' && input.assignedTo !== null && !input.assignedTo.equals(input.changedBy)) {
+      throw new WorkflowError('ASSIGNMENT_FORBIDDEN');
+    }
     if (input.assignedTo && !(await this.isAssignableAnalyst(input.assignedTo))) {
       throw new WorkflowError('INVALID_ASSIGNEE');
     }
     return this.updateWithHistory(input.id, (document, changedAt) => {
+      assertMayModify(document, input.changedBy, input.actorRole);
       if (document.status === 'resolved') throw new WorkflowError('ALERT_RESOLVED');
       if (input.assignedTo === null && document.assignedTo === undefined) {
         throw new WorkflowError('NO_CHANGE');
@@ -265,7 +276,13 @@ export class AlertsRepository implements AlertsStore {
     text: string;
     authorId: ObjectId;
     authorName: string;
-  }): Promise<AlertDto | null> {
+    actorRole: AlertActorRole;
+  }): Promise<AlertMutation | null> {
+    // Mission 24 (V-04, décision de clôture) : tout analyste et tout administrateur commente une
+    // alerte, même affectée à un collègue. Le commentaire est seulement ajouté (aucune modification
+    // ni suppression n'existe), avec son auteur et sa date, fixés par le serveur. Il ne change ni le
+    // statut ni l'affectation : les autres opérations restent soumises à assertMayModify.
+    // La règle du workflow est inchangée : pas de commentaire sur une alerte résolue.
     return this.updateWithHistory(input.id, (document, createdAt) => {
       if (document.status === 'resolved') throw new WorkflowError('ALERT_RESOLVED');
       const commentId = new ObjectId();
@@ -298,8 +315,10 @@ export class AlertsRepository implements AlertsStore {
     id: ObjectId;
     changedBy: ObjectId;
     changedByName: string;
-  }): Promise<AlertDto | null> {
+    actorRole: AlertActorRole;
+  }): Promise<AlertMutation | null> {
     return this.updateWithHistory(input.id, (document, changedAt) => {
+      assertMayModify(document, input.changedBy, input.actorRole);
       if (document.status !== 'resolved') throw new WorkflowError('ALERT_NOT_RESOLVED');
       return {
         $set: { status: 'investigating', updatedAt: changedAt },
@@ -343,7 +362,10 @@ export class AlertsRepository implements AlertsStore {
   private async updateWithHistory(
     id: ObjectId,
     buildUpdate: (document: AlertDocument, changedAt: Date) => Parameters<Collection<AlertDocument>['updateOne']>[1],
-  ): Promise<AlertDto | null> {
+  ): Promise<AlertMutation | null> {
+    // La mise à jour n'est appliquée que si l'alerte n'a pas changé depuis sa lecture (updatedAt et
+    // historique) : les contrôles de buildUpdate, y compris celui de l'affectation (V-04), portent
+    // donc toujours sur l'état réellement modifié. Sinon, nouvelle lecture et nouveau contrôle.
     for (let attempt = 0; attempt < 5; attempt += 1) {
       const current = await this.alerts.findOne({ _id: id });
       if (!current) return null;
@@ -356,11 +378,26 @@ export class AlertsRepository implements AlertsStore {
       if (result.modifiedCount === 1) {
         const updated = await this.alerts.findOne({ _id: id });
         if (!updated) throw new Error('Alerte introuvable après sa mise à jour.');
-        return toAlertDto(updated);
+        return {
+          alert: toAlertDto(updated),
+          previousStatus: current.status,
+          previousAssigneeId: current.assignedTo?.toHexString() ?? null,
+        };
       }
     }
     throw new Error('Conflit de modification de l’alerte, réessayez.');
   }
+}
+
+/**
+ * Mission 24 (V-04) : un administrateur modifie toute alerte ; un analyste, seulement une alerte
+ * non affectée ou affectée à lui-même (statut, affectation, réouverture). Les commentaires n'y sont
+ * pas soumis (voir addComment).
+ */
+function assertMayModify(document: AlertDocument, actorId: ObjectId, actorRole: AlertActorRole): void {
+  if (actorRole === 'admin') return;
+  if (!document.assignedTo || document.assignedTo.equals(actorId)) return;
+  throw new WorkflowError('ALERT_ASSIGNED_TO_OTHER');
 }
 
 function toMongoFilter(options: AlertListOptions): Filter<AlertDocument> {

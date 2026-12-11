@@ -45,6 +45,10 @@ const history: AlertHistoryDto[] = [{
 }];
 let passwordHash: string;
 
+function mutation(alert: AlertDto, previousStatus: AlertDto['status'] = 'open') {
+  return { alert, previousStatus, previousAssigneeId: null };
+}
+
 function makeHarness() {
   const usersByRole = new Map<UserRole, UserDocument>(
     (['admin', 'analyst', 'viewer'] as const).map((role) => [role, {
@@ -84,20 +88,21 @@ function makeHarness() {
       byPriority: { low: 0, medium: 0, high: 1, critical: 0 },
     }),
     getHistory: async () => history,
-    updateStatus: vi.fn(async (input) => ({ ...sampleAlert, status: input.status })),
+    // Mission 24 (V-04) : les modifications renvoient l'alerte et l'état précédent.
+    updateStatus: vi.fn(async (input) => mutation({ ...sampleAlert, status: input.status })),
     assign: vi.fn(async (input) => {
       if (input.assignedTo && !input.assignedTo.equals(usersByRole.get('analyst')!._id)) {
         throw new AlertWorkflowError('INVALID_ASSIGNEE');
       }
-      return {
+      return mutation({
         ...sampleAlert,
         assignedTo: input.assignedTo?.toHexString() ?? null,
         assignedBy: input.assignedTo ? input.changedBy.toHexString() : null,
         assignedAt: input.assignedTo ? new Date().toISOString() : null,
-      };
+      });
     }),
-    addComment: vi.fn(async () => sampleAlert),
-    reopen: vi.fn(async () => ({ ...sampleAlert, status: 'investigating' as const })),
+    addComment: vi.fn(async () => mutation(sampleAlert)),
+    reopen: vi.fn(async () => mutation({ ...sampleAlert, status: 'investigating' as const }, 'resolved')),
     isAssignableAnalyst: vi.fn(async (id) => id.equals(usersByRole.get('analyst')!._id)),
     listAssignees: async () => [...usersByRole.values()]
       .filter((user) => user.role === 'analyst')
@@ -192,6 +197,7 @@ describe('/api/v1/alerts', () => {
       status: 'investigating',
       changedBy: expect.any(ObjectId),
       changedByName: 'analyst',
+      actorRole: 'analyst',
       comment: 'Prise en charge',
     });
   });
@@ -218,6 +224,7 @@ describe('/api/v1/alerts', () => {
       assignedTo: analystId,
       changedBy: expect.any(ObjectId),
       changedByName: 'analyst',
+      actorRole: 'analyst',
     });
     await analyst.patch(`/api/v1/alerts/${alertId}/assignment`).set(csrfHeaders)
       .send({ analystId: new ObjectId().toHexString() }).expect(400);
@@ -241,6 +248,7 @@ describe('/api/v1/alerts', () => {
       text: 'Investigation commencée',
       authorId: expect.any(ObjectId),
       authorName: 'analyst',
+      actorRole: 'analyst',
     });
 
     const viewer = await loginAs(app, 'viewer');
@@ -292,6 +300,7 @@ describe('/api/v1/alerts', () => {
       id: alertId,
       changedBy: expect.any(ObjectId),
       changedByName: 'admin',
+      actorRole: 'admin',
     });
     await admin.post('/api/v1/alerts/not-an-object-id/reopen').set(csrfHeaders).send({}).expect(400);
   });

@@ -261,20 +261,20 @@ describe('AlertsRepository', () => {
       id: new ObjectId(created!.id),
       status: 'investigating',
       changedBy: actorId,
-      changedByName: 'Analyst',
+      changedByName: 'Analyst', actorRole: 'admin',
       comment: 'Prise en charge',
     });
     await repository.assign({
       id: new ObjectId(created!.id),
       assignedTo: analystId,
       changedBy: actorId,
-      changedByName: 'Analyst',
+      changedByName: 'Analyst', actorRole: 'admin',
     });
     await repository.updateStatus({
       id: new ObjectId(created!.id),
       status: 'resolved',
       changedBy: actorId,
-      changedByName: 'Analyst',
+      changedByName: 'Analyst', actorRole: 'admin',
       comment: 'Analyse terminée',
     });
 
@@ -318,21 +318,21 @@ describe('AlertsRepository', () => {
       const actorName = 'Analyst';
 
       await expect(repository.updateStatus({
-        id, status: 'resolved', changedBy: actor, changedByName: actorName,
+        id, status: 'resolved', changedBy: actor, changedByName: actorName, actorRole: 'admin',
       })).rejects.toMatchObject({ code: 'JUSTIFICATION_REQUIRED' });
-      await repository.updateStatus({ id, status: 'investigating', changedBy: actor, changedByName: actorName });
-      await repository.updateStatus({ id, status: 'open', changedBy: actor, changedByName: actorName });
+      await repository.updateStatus({ id, status: 'investigating', changedBy: actor, changedByName: actorName, actorRole: 'admin' });
+      await repository.updateStatus({ id, status: 'open', changedBy: actor, changedByName: actorName, actorRole: 'admin' });
       await repository.updateStatus({
         id,
         status: 'resolved',
         changedBy: actor,
-        changedByName: actorName,
+        changedByName: actorName, actorRole: 'admin',
         justification: 'Le traitement direct est justifié.',
       });
       await expect(repository.updateStatus({
-        id, status: 'open', changedBy: actor, changedByName: actorName,
+        id, status: 'open', changedBy: actor, changedByName: actorName, actorRole: 'admin',
       })).rejects.toMatchObject({ code: 'ALERT_RESOLVED' });
-      await repository.reopen({ id, changedBy: actor, changedByName: actorName });
+      await repository.reopen({ id, changedBy: actor, changedByName: actorName, actorRole: 'admin' });
 
       const stored = rows.get(created!.id)!;
       expect(stored.status).toBe('investigating');
@@ -364,22 +364,22 @@ describe('AlertsRepository', () => {
       const actorName = 'Analyst';
 
       // Même statut demandé sur une alerte non résolue : reste INVALID_TRANSITION.
-      await expect(repository.updateStatus({ id, status: 'open', changedBy: actor, changedByName: actorName }))
+      await expect(repository.updateStatus({ id, status: 'open', changedBy: actor, changedByName: actorName, actorRole: 'admin' }))
         .rejects.toMatchObject({ code: 'INVALID_TRANSITION' });
 
       await repository.updateStatus({
-        id, status: 'resolved', changedBy: actor, changedByName: actorName, justification: 'Faux positif confirmé.',
+        id, status: 'resolved', changedBy: actor, changedByName: actorName, actorRole: 'admin', justification: 'Faux positif confirmé.',
       });
       const historyLength = rows.get(created!.id)!.history.length;
 
       for (const status of ['open', 'investigating', 'resolved'] as const) {
         await expect(repository.updateStatus({
-          id, status, changedBy: actor, changedByName: actorName, justification: 'x',
+          id, status, changedBy: actor, changedByName: actorName, actorRole: 'admin', justification: 'x',
         })).rejects.toMatchObject({ code: 'ALERT_RESOLVED' });
       }
-      await expect(repository.addComment({ id, text: 'Commentaire tardif', authorId: actor, authorName: actorName }))
+      await expect(repository.addComment({ id, text: 'Commentaire tardif', authorId: actor, authorName: actorName, actorRole: 'admin' }))
         .rejects.toMatchObject({ code: 'ALERT_RESOLVED' });
-      await expect(repository.assign({ id, assignedTo: null, changedBy: actor, changedByName: actorName }))
+      await expect(repository.assign({ id, assignedTo: null, changedBy: actor, changedByName: actorName, actorRole: 'admin' }))
         .rejects.toMatchObject({ code: 'ALERT_RESOLVED' });
 
       const stored = rows.get(created!.id)!;
@@ -388,9 +388,9 @@ describe('AlertsRepository', () => {
       expect(stored.comments ?? []).toHaveLength(0);
 
       // La réouverture explicite reste possible, puis les modifications redeviennent autorisées.
-      await repository.reopen({ id, changedBy: actor, changedByName: actorName });
-      await expect(repository.addComment({ id, text: 'Après réouverture', authorId: actor, authorName: actorName }))
-        .resolves.toMatchObject({ status: 'investigating' });
+      await repository.reopen({ id, changedBy: actor, changedByName: actorName, actorRole: 'admin' });
+      await expect(repository.addComment({ id, text: 'Après réouverture', authorId: actor, authorName: actorName, actorRole: 'admin' }))
+        .resolves.toMatchObject({ alert: { status: 'investigating' } });
   });
 
   it('conserve les commentaires et les relations alerte-événement-prédiction avec l’historique', async () => {
@@ -412,13 +412,13 @@ describe('AlertsRepository', () => {
         id: new ObjectId(created!.id),
         text: 'Analyse complémentaire.',
         authorId,
-        authorName: 'Analyst',
+        authorName: 'Analyst', actorRole: 'admin',
       });
       await repository.updateStatus({
         id: new ObjectId(created!.id),
         status: 'investigating',
         changedBy: authorId,
-        changedByName: 'Analyst',
+        changedByName: 'Analyst', actorRole: 'admin',
       });
 
       const stored = rows.get(created!.id)!;

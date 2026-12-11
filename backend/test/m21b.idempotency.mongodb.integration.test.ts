@@ -179,6 +179,7 @@ testSuite('M21B — unicité atomique des alertes (MongoDB réel)', () => {
       status: 'investigating',
       changedBy: new ObjectId(),
       changedByName: 'm21b',
+      actorRole: 'analyst',
     });
     const before = await owned!.db.collection('alerts').findOne({ eventId });
 

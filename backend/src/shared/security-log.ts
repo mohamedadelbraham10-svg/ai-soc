@@ -34,6 +34,11 @@ export type SecurityEventName =
   | 'access.csrf_rejected'
   | 'imports.rate_limited'
   | 'alerts.rate_limited'
+  | 'alerts.status_changed'
+  | 'alerts.assignment_changed'
+  | 'alerts.commented'
+  | 'alerts.reopened'
+  | 'alerts.modification_refused'
   | 'predictions.deleted';
 
 export type SecurityLogFields = {
@@ -51,6 +56,12 @@ export type SecurityLogFields = {
   previousRole?: string;
   previousActive?: boolean;
   active?: boolean;
+  /** Mission 24 (V-04) : modifications d'alertes (statut et analyste affecté avant et après). */
+  operation?: string;
+  previousAlertStatus?: string;
+  alertStatus?: string;
+  previousAssigneeId?: string | null;
+  assigneeId?: string | null;
 };
 
 export type SecurityLogEntry = SecurityLogFields & {
