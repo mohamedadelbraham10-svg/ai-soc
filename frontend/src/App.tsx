@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import AppLayout from './components/AppLayout';
 import { BrandMark, FullPageStatus } from './components/ui';
-import { RetryIcon } from './components/icons';
+import { HideIcon, RetryIcon, ShowIcon } from './components/icons';
 import { Notice } from './components/states';
 import { buttonSecondarySmall } from './components/styles';
 import { ApiError, apiRequest, isServerUnreachable, setSessionExpiredHandler } from './lib/api';
@@ -142,6 +142,7 @@ function LoginPage() {
   const navigate = useNavigate();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [passwordVisible, setPasswordVisible] = useState(false);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [loginUnreachable, setLoginUnreachable] = useState(false);
@@ -156,6 +157,8 @@ function LoginPage() {
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError('');
+    // Le mot de passe est de nouveau masqué dès l'envoi du formulaire.
+    setPasswordVisible(false);
     setSubmitting(true);
     try {
       await login(email, password);
@@ -204,19 +207,31 @@ function LoginPage() {
               />
             </label>
 
-            <label className="block text-sm font-medium" htmlFor="password">
-              Mot de passe
-              <input
-                autoComplete="current-password"
-                className="mt-2 w-full rounded-lg border border-slate-700/80 bg-slate-950/70 px-3 py-2.5 text-base font-normal shadow-inner shadow-black/20 outline-none transition hover:border-slate-600 focus:border-cyan-400 focus:bg-slate-950 focus:ring-4 focus:ring-cyan-400/15"
-                id="password"
-                maxLength={128}
-                onChange={(event) => setPassword(event.target.value)}
-                required
-                type="password"
-                value={password}
-              />
-            </label>
+            <div>
+              <label className="block text-sm font-medium" htmlFor="password">Mot de passe</label>
+              <div className="relative mt-2">
+                <input
+                  autoComplete="current-password"
+                  className="password-field w-full rounded-lg border border-slate-700/80 bg-slate-950/70 pl-3 pr-12 py-2.5 text-base font-normal shadow-inner shadow-black/20 outline-none transition hover:border-slate-600 focus:border-cyan-400 focus:bg-slate-950 focus:ring-4 focus:ring-cyan-400/15"
+                  id="password"
+                  maxLength={128}
+                  onChange={(event) => setPassword(event.target.value)}
+                  required
+                  type={passwordVisible ? 'text' : 'password'}
+                  value={password}
+                />
+                <button
+                  aria-controls="password"
+                  aria-label={passwordVisible ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
+                  className="absolute inset-y-0 right-0 grid w-11 place-items-center rounded-r-lg text-slate-400 outline-none transition hover:text-cyan-200 focus-visible:text-cyan-200 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-cyan-400"
+                  onClick={() => setPasswordVisible((visible) => !visible)}
+                  title={passwordVisible ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
+                  type="button"
+                >
+                  {passwordVisible ? <HideIcon /> : <ShowIcon />}
+                </button>
+              </div>
+            </div>
 
             {error && <p className="text-sm text-rose-300" role="alert">{error}</p>}
 

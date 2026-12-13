@@ -318,4 +318,37 @@ describe('gestion des alertes', () => {
     const options = Array.from((screen.getByLabelText('Affectation') as HTMLSelectElement).options).map((option) => option.value);
     expect(options).toEqual(['']);
   });
+
+  it('n’affiche pas de lien mort quand la prédiction associée a été supprimée', async () => {
+    const { fetchMock } = setup('admin', `/alerts/${alert.id}`);
+    const original = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) => {
+      const result = await original(input, init);
+      if (String(input) !== `/api/v1/alerts/${alert.id}`) return result;
+      return response(200, { ...(await result.json() as object), prediction: null });
+    });
+    render(<App />);
+
+    expect(await screen.findByText('Prédiction supprimée ou introuvable')).toBeInTheDocument();
+    expect(screen.getByText(alert.predictionId)).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: alert.predictionId })).not.toBeInTheDocument();
+  });
+
+  it('signale un analyste affecté indisponible et permet à l’administrateur de retirer l’affectation', async () => {
+    const { fetchMock } = setup('admin', `/alerts/${alert.id}`, 'open', 'compte-desactive');
+    const user = userEvent.setup();
+    render(<App />);
+
+    const select = await screen.findByLabelText('Affectation');
+    expect(select).toHaveValue('compte-desactive');
+    expect(screen.getByRole('option', { name: 'Compte indisponible' })).toBeInTheDocument();
+
+    await user.selectOptions(select, '');
+    await user.click(screen.getByRole('button', { name: 'Réaffecter l’alerte' }));
+    expect(await screen.findByText('L’affectation de l’alerte a été mise à jour.')).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith(
+      `/api/v1/alerts/${alert.id}/assignment`,
+      expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ analystId: null }) }),
+    );
+  });
 });

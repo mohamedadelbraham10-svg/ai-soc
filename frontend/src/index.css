@@ -169,6 +169,9 @@
   to { transform: translate3d(-3%, 2%, 0) rotate(4deg); }
 }
 
+/* Edge ajoute son propre bouton de révélation : masqué, le formulaire fournit déjà le sien. */
+.password-field::-ms-reveal { display: none; }
+
 /* Barres de défilement sobres (navigateurs Chromium et Firefox). */
 * { scrollbar-color: #334155 transparent; scrollbar-width: thin; }
 

@@ -17,6 +17,8 @@ import {
   CircleCheck,
   Clock,
   Database,
+  Eye,
+  EyeOff,
   KeyRound,
   LayoutDashboard,
   LogOut,
@@ -52,6 +54,8 @@ export function SparkIcon(props: IconProps) { return <Glyph icon={BrainCircuit} 
 export function UploadIcon(props: IconProps) { return <Glyph icon={Upload} {...props} />; }
 export function UsersIcon(props: IconProps) { return <Glyph icon={Users} {...props} />; }
 export function KeyIcon(props: IconProps) { return <Glyph icon={KeyRound} {...props} />; }
+export function ShowIcon(props: IconProps) { return <Glyph icon={Eye} {...props} />; }
+export function HideIcon(props: IconProps) { return <Glyph icon={EyeOff} {...props} />; }
 export function LogoutIcon(props: IconProps) { return <Glyph icon={LogOut} {...props} />; }
 export function MenuIcon(props: IconProps) { return <Glyph icon={Menu} {...props} />; }
 export function CloseIcon(props: IconProps) { return <Glyph icon={X} {...props} />; }

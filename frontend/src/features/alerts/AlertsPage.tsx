@@ -338,7 +338,10 @@ function AlertDetailPage({ alertId }: { alertId: string }) {
       {error && <ErrorState className="mt-5" onRetry={retryLoad}>{error}</ErrorState>}
     </div>;
   }
-  const assigneeName = assignees.find((item) => item.id === alert.assignedTo)?.displayName ?? 'Non affectée';
+  // Un analyste désactivé ou dont le rôle a changé n'est plus dans la liste : l'alerte reste affectée.
+  const assigneeName = alert.assignedTo
+    ? assignees.find((item) => item.id === alert.assignedTo)?.displayName ?? 'Compte indisponible'
+    : 'Non affectée';
   // Mission 24 (V-04) : les actions ne sont proposées qu'à l'analyste affecté et aux administrateurs.
   const mayModify = canEdit && canModifyAlert(user, alert);
   const statusOptions: AlertStatus[] = alert.status === 'open'
@@ -376,8 +379,10 @@ function AlertDetailPage({ alertId }: { alertId: string }) {
         <section aria-labelledby="alert-prediction-heading" className={panelClass}>
           <h2 className={sectionTitleClass} id="alert-prediction-heading">Prédiction associée</h2>
           <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
-            <Detail label="Identifiant"><Link className="break-all text-cyan-300 underline" to={`/predictions/${encodeURIComponent(alert.predictionId)}`}>{alert.predictionId}</Link></Detail>
-            <Detail label="Résultat">{prediction ? <PredictionResultBadge anomaly={prediction.result.anomaly} /> : 'Indisponible'}</Detail>
+            <Detail label="Identifiant">{prediction
+              ? <Link className="break-all text-cyan-300 underline" to={`/predictions/${encodeURIComponent(alert.predictionId)}`}>{alert.predictionId}</Link>
+              : <span className="break-all">{alert.predictionId}</span>}</Detail>
+            <Detail label="Résultat">{prediction ? <PredictionResultBadge anomaly={prediction.result.anomaly} /> : 'Prédiction supprimée ou introuvable'}</Detail>
             <Detail label="Score (pas une probabilité)">{alert.score}</Detail>
             <Detail label="Seuil utilisé">{alert.threshold}</Detail>
             <Detail label="Modèle">{prediction ? `${prediction.model} · ${prediction.modelVersion}` : 'Non enregistré'}</Detail>
@@ -421,6 +426,9 @@ function AlertDetailPage({ alertId }: { alertId: string }) {
               <label className="block text-sm text-slate-300">Affectation
                 <select className={inputClass} onChange={(input) => setSelectedAnalyst(input.target.value)} value={selectedAnalyst}>
                   <option value="">Non affectée</option>
+                  {alert.assignedTo && !assignmentChoices(user, assignees).some((item) => item.id === alert.assignedTo) && (
+                    <option value={alert.assignedTo}>{assigneeName}</option>
+                  )}
                   {assignmentChoices(user, assignees).map((item) => <option key={item.id} value={item.id}>{item.displayName} · {item.role}</option>)}
                 </select>
               </label>

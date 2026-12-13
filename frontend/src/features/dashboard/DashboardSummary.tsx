@@ -401,8 +401,9 @@ export default function DashboardSummary() {
                     <XAxis axisLine={false} dataKey="date" tick={axisTick} tickFormatter={formatDay} tickLine={false} />
                     <YAxis allowDecimals={false} axisLine={false} tick={axisTick} tickFormatter={formatCount} tickLine={false} />
                     <Tooltip content={<ChartTooltip labelFormatter={formatDay} />} cursor={{ stroke: '#475569', strokeDasharray: '4 4' }} />
+                    {/* Pointillés sur les signaux : deux valeurs égales se superposent, la courbe bleue reste visible. */}
                     <Area activeDot={{ r: 4, strokeWidth: 2, stroke: colors.surface }} dataKey="normalPredictions" fill={`url(#${normalGradient})`} name="Normales" stroke={colors.normal} strokeWidth={2} type="monotone" />
-                    <Area activeDot={{ r: 4, strokeWidth: 2, stroke: colors.surface }} dataKey="anomalies" fill={`url(#${anomalyGradient})`} name="Signaux d’anomalie" stroke={colors.anomaly} strokeWidth={2} type="monotone" />
+                    <Area activeDot={{ r: 4, strokeWidth: 2, stroke: colors.surface }} dataKey="anomalies" fill={`url(#${anomalyGradient})`} name="Signaux d’anomalie" stroke={colors.anomaly} strokeDasharray="6 4" strokeWidth={2} type="monotone" />
                   </AreaChart>
                 </ResponsiveContainer>
               </div>

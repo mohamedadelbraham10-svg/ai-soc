@@ -64,6 +64,35 @@ describe('régressions Sprint 1 — authentification et rôles', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Email ou mot de passe invalide.');
   });
 
+  it('affiche puis masque le mot de passe sans envoyer le formulaire', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(response(401, { error: { message: 'Authentification requise.' } }))
+      .mockResolvedValueOnce(response(401, { error: { message: 'Email ou mot de passe invalide.' } }));
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+
+    render(<App />);
+    await screen.findByRole('heading', { name: 'Connexion' });
+    const password = screen.getByLabelText('Mot de passe');
+    await user.type(password, 'a-long-test-password');
+    expect(password).toHaveAttribute('type', 'password');
+
+    await user.click(screen.getByRole('button', { name: 'Afficher le mot de passe' }));
+    expect(password).toHaveAttribute('type', 'text');
+    expect(password).toHaveValue('a-long-test-password');
+
+    await user.click(screen.getByRole('button', { name: 'Masquer le mot de passe' }));
+    expect(password).toHaveAttribute('type', 'password');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // L'envoi masque de nouveau un mot de passe laissé visible.
+    await user.click(screen.getByRole('button', { name: 'Afficher le mot de passe' }));
+    await user.type(screen.getByLabelText('Adresse email'), 'unknown@example.test');
+    await user.click(screen.getByRole('button', { name: 'Se connecter' }));
+    await screen.findByRole('alert');
+    expect(password).toHaveAttribute('type', 'password');
+  });
+
   it('connecte l’utilisateur et conserve le marqueur CSRF sur le POST', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(response(401, { error: { message: 'Authentification requise.' } }))
