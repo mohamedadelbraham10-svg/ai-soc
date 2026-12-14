@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 import type { UserStore } from '../db/users.js';
 import { toPublicUser } from '../db/users.js';
-import type { UserRole } from '../db/users.js';
+import type { UserDocument, UserRole } from '../db/users.js';
 import { logSecurityEvent, requestContext } from '../shared/security-log.js';
 
 declare global {
@@ -18,10 +18,14 @@ declare global {
  * à la connexion. Quand le mot de passe change (par l'utilisateur ou par un administrateur), le
  * hachage change : toutes les sessions ouvertes avec l'ancien mot de passe sont refusées, sans
  * avoir à parcourir le magasin de sessions ni à ajouter un champ aux comptes.
+ * Mission AUTH-03 : `sessionEpoch`, renouvelé quand l'adresse e-mail change, produit le même effet.
+ * Il est absent des autres comptes : leur empreinte, donc leurs sessions, ne changent pas.
  * (Le hachage Argon2 est salé ; son empreinte SHA-256 ne permet pas de le retrouver.)
  */
-export function credentialTagFor(passwordHash: string): string {
-  return createHash('sha256').update(passwordHash).digest('hex').slice(0, 32);
+export function credentialTagFor({ passwordHash, sessionEpoch }: Pick<UserDocument, 'passwordHash' | 'sessionEpoch'>): string {
+  const hash = createHash('sha256').update(passwordHash);
+  if (sessionEpoch) hash.update(`\n${sessionEpoch}`);
+  return hash.digest('hex').slice(0, 32);
 }
 
 export function requireAuthentication(users: UserStore) {
@@ -39,7 +43,7 @@ export function requireAuthentication(users: UserStore) {
       // Les sessions créées par la connexion portent toujours credentialTag (sinon l'application
       // les a déjà refusées, voir enforceSessionLifetime) ; un écart signifie un mot de passe changé.
       const credentialsChanged = user !== null && req.session.credentialTag !== undefined
-        && req.session.credentialTag !== credentialTagFor(user.passwordHash);
+        && req.session.credentialTag !== credentialTagFor(user);
       if (!user || !user.active || credentialsChanged) {
         logSecurityEvent('auth.session.revoked', {
           level: 'warn',

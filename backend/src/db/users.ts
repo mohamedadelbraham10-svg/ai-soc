@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Collection, Db, ObjectId } from 'mongodb';
 
 export type UserRole = 'admin' | 'analyst' | 'viewer';
@@ -7,6 +8,8 @@ export interface UserDocument {
   emailNormalized: string;
   displayName: string;
   passwordHash: string;
+  /** Mission AUTH-03 : renouvelé à chaque changement d'adresse ; invalide les sessions ouvertes. */
+  sessionEpoch?: string;
   role: UserRole;
   active: boolean;
   createdAt: Date;
@@ -53,6 +56,11 @@ export interface UserStore {
    * changements simultanés). Renvoie false si le compte est introuvable ou le hachage différent.
    */
   updatePassword?(id: string, passwordHash: string, expectedCurrentHash?: string): Promise<boolean>;
+  /**
+   * Mission AUTH-03 : remplace l'adresse si le compte n'a pas changé depuis la lecture de `current`.
+   * L'index unique tranche entre deux demandes simultanées de la même adresse.
+   */
+  updateEmail?(current: UserDocument, newEmail: string): Promise<UserDocument | 'email_taken' | 'stale'>;
 }
 
 export class UserRepository implements UserStore {
@@ -186,6 +194,20 @@ export class UserRepository implements UserStore {
       : { _id: new ObjectId(id), passwordHash: expectedCurrentHash };
     const result = await this.collection.updateOne(filter, { $set: { passwordHash, updatedAt: new Date() } });
     return result.matchedCount === 1;
+  }
+
+  async updateEmail(current: UserDocument, newEmail: string): Promise<UserDocument | 'email_taken' | 'stale'> {
+    try {
+      const updated = await this.collection.findOneAndUpdate(
+        { _id: current._id, emailNormalized: current.emailNormalized, passwordHash: current.passwordHash, active: true },
+        { $set: { emailNormalized: normalizeEmail(newEmail), sessionEpoch: randomUUID(), updatedAt: new Date() } },
+        { returnDocument: 'after' },
+      );
+      return updated ?? 'stale';
+    } catch (error) {
+      if (typeof error === 'object' && error !== null && 'code' in error && error.code === 11000) return 'email_taken';
+      throw error;
+    }
   }
 
   /**

@@ -60,8 +60,8 @@ collections existantes ne sont pas migrées. Pour revenir en arrière hors produ
 
 Avant d'activer :
 
-- Vérifier que l'adresse e-mail de l'administrateur est correcte : elle n'est pas modifiable
-  dans l'application.
+- Vérifier que l'adresse e-mail de l'administrateur est correcte. Depuis AUTH-03, elle est modifiable
+  dans l'application, mais seulement après activation et connexion.
 
 ## Vérifications exécutées
 
@@ -92,7 +92,7 @@ n'apparaît jamais à l'écran.
    l'envoi par un vrai fournisseur.
 3. **Blocage par un tiers.** Une personne qui connaît le mot de passe d'un compte peut épuiser ses
    essais et le bloquer jusqu'à 24 heures. La récupération ne débloque que les administrateurs.
-4. **Pilote MongoDB.** `npm audit` signale une vulnérabilité critique du paquet `mongodb`, déjà
-   présent avant AUTH-01. La correction impose une version majeure : à traiter séparément.
+4. **Pilote MongoDB : corrigé depuis.** La vulnérabilité critique signalée par `npm audit` a disparu
+   avec le passage à `mongodb` 7.10.0 (missions MONGODB-02 à 04).
 5. **Test intermittent.** Un test de concurrence des alertes (`m24-v04-alerts`) a échoué une fois avant
    AUTH-01, puis réussi à chaque exécution suivante.

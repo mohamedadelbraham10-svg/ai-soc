@@ -50,7 +50,7 @@ interface OtpLimits {
 /** Trace durable d'une récupération d'urgence. Jamais de code ni d'empreinte. */
 export interface RecoveryEvent {
   at: Date;
-  outcome: 'issued' | 'refused';
+  outcome: 'issued' | 'refused' | 'password_reset';
   reason?: string;
   userId?: ObjectId;
   osUser: string;

@@ -12,6 +12,7 @@
     "typecheck:test": "tsc -p tsconfig.test.json",
     "admin:create": "tsx src/scripts/create-admin.ts",
     "auth:recover": "tsx src/scripts/recover-admin.ts",
+    "auth:reset-admin": "tsx src/scripts/reset-admin-password.ts",
     "lint": "eslint src test"
   },
   "dependencies": {

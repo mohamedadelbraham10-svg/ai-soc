@@ -1,6 +1,7 @@
 // Mission AUTH-01 — envoi du code par e-mail (SMTP). En développement : Mailpit, sur ce poste.
 import nodemailer from 'nodemailer';
 import type { SmtpConfig } from '../../config/auth-otp.js';
+import type { AccountMailer, MailContent } from './account.mail.js';
 
 export type OtpMessage = { to: string; code: string; validityMinutes: number };
 
@@ -26,7 +27,7 @@ export function buildOtpMail({ code, validityMinutes }: Pick<OtpMessage, 'code' 
   };
 }
 
-export class SmtpOtpMailer implements OtpMailer {
+export class SmtpOtpMailer implements OtpMailer, AccountMailer {
   private readonly transport;
 
   constructor(private readonly config: SmtpConfig) {
@@ -50,6 +51,10 @@ export class SmtpOtpMailer implements OtpMailer {
   }
 
   async sendCode(message: OtpMessage): Promise<void> {
-    await this.transport.sendMail({ from: this.config.from, to: { name: '', address: message.to }, ...buildOtpMail(message) });
+    await this.sendMail(message.to, buildOtpMail(message));
+  }
+
+  async sendMail(to: string, { subject, text }: MailContent): Promise<void> {
+    await this.transport.sendMail({ from: this.config.from, to: { name: '', address: to }, subject, text });
   }
 }

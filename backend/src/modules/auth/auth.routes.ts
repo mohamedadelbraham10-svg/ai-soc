@@ -7,6 +7,8 @@ import { normalizeEmail, toPublicUser } from '../../db/users.js';
 import { credentialTagFor, requireAuthentication } from '../../middleware/auth.js';
 import { validateBody } from '../../shared/http.js';
 import { logSecurityEvent, requestContext } from '../../shared/security-log.js';
+import { createAccountRouter } from './account.routes.js';
+import type { AccountService } from './account.service.js';
 import { changePasswordSchema, loginSchema, type ChangePasswordInput, type LoginInput } from './auth.schemas.js';
 import { beginOtpLogin, createOtpRouter } from './otp.routes.js';
 import type { OtpService } from './otp.service.js';
@@ -22,6 +24,8 @@ type AuthRouterOptions = {
   accountLoginLimit?: number;
   /** Mission AUTH-01 : double authentification par e-mail. Absent : mot de passe seul. */
   otp?: OtpService | undefined;
+  /** Mission AUTH-03 : changement d'adresse et mot de passe oublié. Absent : indisponibles. */
+  account?: AccountService | undefined;
 };
 
 /** Mission 24C (M24A-01) : fenêtre et seuils de la protection contre la force brute. */
@@ -61,11 +65,11 @@ export function getDummyPasswordHash(): Promise<string> {
  * (durée maximale absolue) et l'empreinte du mot de passe (révocation après un changement).
  * Mission AUTH-01 : `secondFactorAt` est présent seulement si un code e-mail a été validé.
  */
-async function openAuthenticatedSession(req: Request, userId: string, passwordHash: string, secondFactorAt?: number): Promise<void> {
+async function openAuthenticatedSession(req: Request, user: UserDocument, secondFactorAt?: number): Promise<void> {
   await regenerateSession(req);
-  req.session.userId = userId;
+  req.session.userId = user._id.toHexString();
   req.session.authenticatedAt = Date.now();
-  req.session.credentialTag = credentialTagFor(passwordHash);
+  req.session.credentialTag = credentialTagFor(user);
   if (secondFactorAt !== undefined) req.session.secondFactorAt = secondFactorAt;
   await saveSession(req);
 }
@@ -94,6 +98,7 @@ export function createAuthRouter({
   loginLimit = DEFAULT_LOGIN_FAILURES_PER_IP,
   accountLoginLimit = DEFAULT_LOGIN_FAILURES_PER_ACCOUNT,
   otp,
+  account,
 }: AuthRouterOptions) {
   const router = Router();
   // Mission 24C (M24A-01) : seuls les échecs comptent (une réponse < 400 est décomptée). La clé
@@ -149,7 +154,7 @@ export function createAuthRouter({
 
   const completeLogin = async (req: Request, res: Response, user: UserDocument, secondFactor?: string): Promise<void> => {
     const userId = user._id.toHexString();
-    await openAuthenticatedSession(req, userId, user.passwordHash, secondFactor ? Date.now() : undefined);
+    await openAuthenticatedSession(req, user, secondFactor ? Date.now() : undefined);
     await users.touchLastLogin(user._id);
     logSecurityEvent('auth.login.success', {
       level: 'info', ...requestContext(req), userId, role: user.role, ...(secondFactor ? { scope: secondFactor } : {}),
@@ -275,7 +280,7 @@ export function createAuthRouter({
           return;
         }
         // La double authentification déjà validée reste acquise pour cette session.
-        await openAuthenticatedSession(req, userId, newHash, req.session.secondFactorAt);
+        await openAuthenticatedSession(req, { ...user, passwordHash: newHash }, req.session.secondFactorAt);
         logSecurityEvent('auth.password.changed', { level: 'info', ...requestContext(req), userId });
         res.status(204).end();
       } catch (error) {
@@ -283,6 +288,15 @@ export function createAuthRouter({
       }
     },
   );
+
+  router.use(createAccountRouter({
+    account,
+    users,
+    requireSecureLogin,
+    currentPasswordLimiter: passwordChangeLimiter,
+    // La double authentification déjà validée reste acquise, comme pour un changement de mot de passe.
+    renewSession: (req, user) => openAuthenticatedSession(req, user, req.session.secondFactorAt),
+  }));
 
   return router;
 }

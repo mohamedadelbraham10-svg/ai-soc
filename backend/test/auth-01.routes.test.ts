@@ -10,6 +10,7 @@ import type { UserDocument, UserRole, UserStore } from '../src/db/users.js';
 import { hashPassword } from '../src/modules/auth/passwords.js';
 import type { ImportsRepository } from '../src/modules/imports/imports.repository.js';
 import { setSecurityLogSink, type SecurityLogEntry } from '../src/shared/security-log.js';
+import { MemoryAccountStore } from './helpers/account-fakes.js';
 import { CapturingMailer, MemoryOtpStore, wrongCode } from './helpers/otp-fakes.js';
 
 const origin = 'http://localhost:5173';
@@ -54,7 +55,7 @@ function buildApp(config: AppConfig = { ...baseConfig, authOtp }) {
   };
   return createApp({
     db: { command: async () => ({ ok: 1 }) } as unknown as Db, imports: {} as ImportsRepository, users: store, sessionStore,
-    config, otpStore, otpMailer: mailer, otpNow: () => new Date(clock),
+    config, otpStore, otpMailer: mailer, otpNow: () => new Date(clock), accountStore: new MemoryAccountStore(),
   });
 }
 

@@ -25,3 +25,16 @@ export const changePasswordSchema = z
   .strict();
 
 export type ChangePasswordInput = z.infer<typeof changePasswordSchema>;
+
+/** Mission AUTH-03 : changement d'adresse e-mail et mot de passe oublié. */
+export const emailChangeSchema = z
+  .object({ currentPassword: z.string().min(1).max(128), newEmail: z.email().max(254) })
+  .strict();
+export const passwordResetRequestSchema = z.object({ email: z.email().max(254) }).strict();
+export const passwordResetConfirmSchema = z
+  .object({ token: z.string().regex(/^[\w-]{43}$/), newPassword: newPasswordSchema })
+  .strict();
+
+export type EmailChangeInput = z.infer<typeof emailChangeSchema>;
+export type PasswordResetRequestInput = z.infer<typeof passwordResetRequestSchema>;
+export type PasswordResetConfirmInput = z.infer<typeof passwordResetConfirmSchema>;

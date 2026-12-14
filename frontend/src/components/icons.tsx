@@ -25,6 +25,7 @@ import {
   KeyRound,
   LayoutDashboard,
   LogOut,
+  Mail,
   Menu,
   Network,
   Radar,
@@ -57,6 +58,7 @@ export function ActivityIcon(props: IconProps) { return <Glyph icon={Activity} {
 export function SparkIcon(props: IconProps) { return <Glyph icon={BrainCircuit} {...props} />; }
 export function UploadIcon(props: IconProps) { return <Glyph icon={Upload} {...props} />; }
 export function UsersIcon(props: IconProps) { return <Glyph icon={Users} {...props} />; }
+export function MailIcon(props: IconProps) { return <Glyph icon={Mail} {...props} />; }
 export function KeyIcon(props: IconProps) { return <Glyph icon={KeyRound} {...props} />; }
 export function ShowIcon(props: IconProps) { return <Glyph icon={Eye} {...props} />; }
 export function DeleteIcon(props: IconProps) { return <Glyph icon={Trash2} {...props} />; }

@@ -61,7 +61,7 @@ export class OtpService {
     const challenge: OtpChallenge = {
       _id: id,
       userId: user._id,
-      credentialTag: credentialTagFor(user.passwordHash),
+      credentialTag: credentialTagFor(user),
       codeHash: hashOtpCode(hmacKey, id, user._id.toHexString(), code),
       codeSource: 'email',
       codeExpiresAt: codeExpiry(now, expiresAt),
@@ -150,7 +150,7 @@ export class OtpService {
   /** Compte toujours actif, avec le mot de passe qui a ouvert ce défi. */
   private async eligibleUser(challenge: OtpChallenge): Promise<UserDocument | null> {
     const user = await this.options.users.findById(challenge.userId.toHexString());
-    return user && user.active && credentialTagFor(user.passwordHash) === challenge.credentialTag ? user : null;
+    return user && user.active && credentialTagFor(user) === challenge.credentialTag ? user : null;
   }
 
   /**
@@ -184,7 +184,7 @@ function toStatus(challenge: OtpChallenge, user: UserDocument, now: Date): OtpSt
 }
 
 /** Code court (ECONNREFUSED, EAUTH…), jamais le message : il peut citer l'adresse ou le serveur. */
-function mailErrorCode(error: unknown): string {
+export function mailErrorCode(error: unknown): string {
   const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
   return typeof code === 'string' && /^[A-Z_0-9]{2,40}$/.test(code) ? code : 'UNKNOWN';
 }

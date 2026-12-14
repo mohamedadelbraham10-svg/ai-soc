@@ -8,6 +8,9 @@ import { requireAuthentication } from './middleware/auth.js';
 import { createSessionMiddleware, enforceSessionLifetime } from './middleware/session.js';
 import { noStore, requireSameOrigin } from './middleware/security.js';
 import { createAdminRouter } from './modules/admin/admin.routes.js';
+import type { AccountMailer } from './modules/auth/account.mail.js';
+import { AccountRequestRepository, type AccountRequestStore } from './modules/auth/account.repository.js';
+import { AccountService } from './modules/auth/account.service.js';
 import { createAuthRouter } from './modules/auth/auth.routes.js';
 import { SmtpOtpMailer, type OtpMailer } from './modules/auth/otp.mailer.js';
 import { OtpRepository, type OtpStore } from './modules/auth/otp.repository.js';
@@ -55,6 +58,9 @@ export type AppDependencies = {
   otpStore?: OtpStore;
   otpMailer?: OtpMailer;
   otpNow?: () => Date;
+  /** Mission AUTH-03 : mêmes conditions. */
+  accountStore?: AccountRequestStore;
+  accountMailer?: AccountMailer;
 };
 
 export function createApp({
@@ -77,6 +83,8 @@ export function createApp({
   otpStore,
   otpMailer,
   otpNow,
+  accountStore,
+  accountMailer,
 }: AppDependencies): Express {
   const app = express();
 
@@ -100,16 +108,25 @@ export function createApp({
   const importStore = imports ?? new ImportsRepository(db);
   api.use('/health', createHealthRouter(db));
   api.use(requireSameOrigin(config.frontendOrigin));
-  const otp = config.authOtp
-    ? new OtpService({
+  let otp: OtpService | undefined;
+  let account: AccountService | undefined;
+  if (config.authOtp) {
+    const { hmacKey, smtp } = config.authOtp;
+    const limits = otpStore ?? new OtpRepository(db);
+    const smtpMailer = new SmtpOtpMailer(smtp);
+    const clock = otpNow ? { now: otpNow } : {};
+    otp = new OtpService({ users, store: limits, mailer: otpMailer ?? smtpMailer, hmacKey, ...clock });
+    account = new AccountService({
       users,
-      store: otpStore ?? new OtpRepository(db),
-      mailer: otpMailer ?? new SmtpOtpMailer(config.authOtp.smtp),
-      hmacKey: config.authOtp.hmacKey,
-      ...(otpNow ? { now: otpNow } : {}),
-    })
-    : undefined;
-  api.use('/auth', createAuthRouter({ users, isProduction: config.isProduction, loginLimit, accountLoginLimit, otp }));
+      store: accountStore ?? new AccountRequestRepository(db),
+      limits,
+      mailer: accountMailer ?? smtpMailer,
+      hmacKey,
+      frontendOrigin: config.frontendOrigin,
+      ...clock,
+    });
+  }
+  api.use('/auth', createAuthRouter({ users, isProduction: config.isProduction, loginLimit, accountLoginLimit, otp, account }));
   api.use('/admin', createAdminRouter(users));
   api.use('/imports', createImportsRouter(importStore, users));
   api.use('/events', createEventsRouter(eventStore, users));

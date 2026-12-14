@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { BrowserRouter, Link, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import AppLayout from './components/AppLayout';
 import { BrandMark, FullPageStatus } from './components/ui';
 import { HideIcon, RetryIcon, ShowIcon } from './components/icons';
@@ -8,6 +8,7 @@ import { buttonSecondarySmall } from './components/styles';
 import { ApiError, apiRequest, isServerUnreachable, setSessionExpiredHandler } from './lib/api';
 import { AuthContext, useAuth, type OtpChallenge, type PendingOtp, type SessionUser } from './lib/auth';
 import OtpStep from './features/auth/OtpStep';
+import { ForgotPasswordPage, ResetPasswordPage } from './features/auth/PasswordResetPages';
 import ImportsPage from './features/imports/ImportsPage';
 import EventsPage from './features/events/EventsPage';
 import PredictionsPage from './features/predictions/PredictionsPage';
@@ -16,6 +17,7 @@ import DashboardPage from './features/dashboard/DashboardPage';
 import AlertsPage from './features/alerts/AlertsPage';
 import EventDetailPage from './features/events/EventDetailPage';
 import AdminPage from './features/admin/AdminPage';
+import ChangeEmailPage from './features/account/ChangeEmailPage';
 import ChangePasswordPage from './features/account/ChangePasswordPage';
 
 // Mission AUTH-01 : simple indicateur (aucun secret) pour reprendre la saisie du code après un
@@ -341,6 +343,11 @@ function LoginPage() {
                   {submitting ? 'Connexion…' : 'Se connecter'}
                 </button>
               </form>
+              <p className="mt-5 text-center">
+                <Link className="rounded text-sm font-medium text-cyan-300 outline-none transition hover:text-cyan-100 focus-visible:ring-2 focus-visible:ring-cyan-400" to="/forgot-password">
+                  Mot de passe oublié ?
+                </Link>
+              </p>
             </>
           )}
         </section>
@@ -369,6 +376,8 @@ function AppRoutes() {
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
+      <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+      <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route element={<RequireSession />}>
         <Route element={<AppLayout />}>
           <Route path="/" element={<DashboardPage />} />
@@ -379,6 +388,7 @@ function AppRoutes() {
           <Route path="/predictions" element={<PredictionsPage />} />
           <Route path="/alerts/:alertId" element={<AlertsPage />} />
           <Route path="/alerts" element={<AlertsPage />} />
+          <Route path="/account/email" element={<ChangeEmailPage />} />
           <Route path="/account/password" element={<ChangePasswordPage />} />
           <Route element={<RequireAdmin />}>
             <Route path="/admin" element={<AdminPage />} />

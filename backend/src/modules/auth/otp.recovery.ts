@@ -54,7 +54,7 @@ export async function runRecovery(dependencies: RecoveryDependencies, io: Recove
   // Un tiers peut avoir épuisé les plafonds du compte : l'administrateur doit pouvoir se reconnecter.
   await otp.clearLimits(user._id);
 
-  const pending = await otp.findLatestForUser(user._id, credentialTagFor(user.passwordHash), now());
+  const pending = await otp.findLatestForUser(user._id, credentialTagFor(user), now());
   if (!pending) {
     await record('refused', user._id, 'no_pending_login');
     io.print('Aucune connexion en attente pour ce compte. Les limites du compte ont été remises à zéro.');
