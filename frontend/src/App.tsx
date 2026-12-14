@@ -53,6 +53,8 @@ const otpInterruptions: Record<string, string> = {
 /** Mission AUTH-02 : résultats d'une connexion avec Google (« otp » ouvre l'écran du code). */
 const googleResults: Record<string, string> = {
   refused: 'Ce compte Google n’est lié à aucun compte actif. Connectez-vous avec votre mot de passe, puis liez-le depuis « Compte Google ».',
+  pending: 'Votre demande d’inscription attend la validation d’un administrateur. Vous pourrez ensuite vous connecter avec Google.',
+  signup_full: 'Les inscriptions sont momentanément suspendues : trop de demandes attendent une validation. Contactez un administrateur.',
   cancelled: 'Connexion avec Google annulée.',
   limited: 'Trop de tentatives de vérification. Réessayez plus tard.',
   error: 'La connexion avec Google n’a pas abouti. Réessayez.',
@@ -303,12 +305,12 @@ function LoginPage() {
           {pendingOtp ? <OtpStep pending={pendingOtp} /> : (
             <>
               <h1 className="text-2xl font-bold tracking-tight text-white">Connexion</h1>
-              <p className="mt-2 text-sm text-slate-400">Accès réservé aux comptes créés par l’administrateur.</p>
+              <p className="mt-2 text-sm text-slate-400">Accès réservé aux comptes validés par un administrateur.</p>
               {sessionExpired && (
                 <Notice className="mt-6" tone="info">Votre session a expiré. Reconnectez-vous pour continuer.</Notice>
               )}
               {otpInterrupted && <Notice className="mt-6" tone="warning">{otpInterrupted}</Notice>}
-              {googleMessage && <Notice className="mt-6" tone="warning">{googleMessage}</Notice>}
+              {googleMessage && <Notice className="mt-6" tone={googleMessage === googleResults.pending ? 'info' : 'warning'}>{googleMessage}</Notice>}
               {(serverUnreachable || loginUnreachable) && <ServerUnreachableBanner key={String(loginUnreachable)} onRecovered={recovered} />}
 
               <form className="mt-8 space-y-5" onSubmit={handleSubmit}>

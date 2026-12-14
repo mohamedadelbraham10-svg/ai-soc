@@ -48,6 +48,7 @@ export default function GoogleSignIn() {
         <GoogleIcon className="h-5 w-5" />
         {leaving ? 'Ouverture de Google…' : 'Continuer avec Google'}
       </button>
+      <p className="mt-3 text-center text-xs leading-5 text-slate-400">Première visite ? Ce bouton envoie une demande d’inscription à l’administrateur.</p>
       {error && <p className="mt-3 text-sm text-rose-300" role="alert">{error}</p>}
     </div>
   );

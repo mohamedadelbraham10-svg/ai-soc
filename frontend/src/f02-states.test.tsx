@@ -170,20 +170,20 @@ describe('Mission F-02 — indicateur de disponibilité (GET /api/v1/health)', (
     vi.restoreAllMocks();
   });
 
-  it('affiche « Opérationnels » uniquement si /health répond { status: "ok" }', async () => {
+  it('affiche « Serveur opérationnel » uniquement si /health répond { status: "ok" }', async () => {
     const fetchMock = stubFetch((url) => (url === '/api/v1/health' ? response(200, { status: 'ok' }) : response(404, {})));
     render(<ServiceStatus />);
 
-    expect(await screen.findByText('Opérationnels')).toBeInTheDocument();
-    expect(screen.getByText('Backend et MongoDB')).toBeInTheDocument();
+    expect(await screen.findByText('Serveur opérationnel')).toBeInTheDocument();
+    expect(screen.queryByText(/Backend|MongoDB/)).not.toBeInTheDocument();
     expect(screen.getByTitle(/Le service ML n’est pas vérifié par cet indicateur/)).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith('/api/v1/health', expect.objectContaining({ method: 'GET' }));
   });
 
-  it('affiche « Injoignables » si /health répond 503 (MongoDB indisponible)', async () => {
+  it('affiche « Serveur injoignable » si /health répond 503 (MongoDB indisponible)', async () => {
     stubFetch(() => response(503, { status: 'unavailable' }));
     render(<ServiceStatus />);
-    expect(await screen.findByText('Injoignables')).toBeInTheDocument();
+    expect(await screen.findByText('Serveur injoignable')).toBeInTheDocument();
   });
 
   it('n’envoie pas de requêtes simultanées et s’arrête proprement au démontage', async () => {

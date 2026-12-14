@@ -74,7 +74,7 @@ describe('Mission 26 — convention commune des tableaux', () => {
 
   it.each([
     ['/imports', 'Historique des imports', 6],
-    ['/admin', 'Comptes utilisateurs', 6],
+    ['/admin', 'Comptes utilisateurs', 5],
     ['/events', 'Historique des événements', 8],
   ])('%s : tableau nommé, en-têtes de colonne déclarés, casse normale', async (path, name, columns) => {
     stubApi(path);

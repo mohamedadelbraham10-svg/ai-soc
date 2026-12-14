@@ -17,8 +17,8 @@ const timeFormat = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '
 
 const presentation = {
   checking: { label: 'Vérification…', dot: 'bg-slate-500', text: 'text-slate-300' },
-  up: { label: 'Opérationnels', dot: 'bg-emerald-400 animate-pulse-soft shadow-[0_0_8px_1px_rgb(52_211_153/0.6)]', text: 'text-emerald-300' },
-  down: { label: 'Injoignables', dot: 'bg-rose-400', text: 'text-rose-300' },
+  up: { label: 'Serveur opérationnel', dot: 'bg-emerald-400 animate-pulse-soft shadow-[0_0_8px_1px_rgb(52_211_153/0.6)]', text: 'text-emerald-300' },
+  down: { label: 'Serveur injoignable', dot: 'bg-rose-400', text: 'text-rose-300' },
 } as const;
 
 export default function ServiceStatus() {
@@ -69,16 +69,13 @@ export default function ServiceStatus() {
   return (
     <div
       className="rounded-lg border border-slate-800/80 bg-slate-950/50 px-3 py-2.5 text-xs"
-      title="Résultat de GET /api/v1/health : backend et base MongoDB. Le service ML n’est pas vérifié par cet indicateur."
+      title="Disponibilité du serveur et de sa base de données. Le service ML n’est pas vérifié par cet indicateur."
     >
       <div className="flex items-center gap-2">
         <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${view.dot}`} />
-        <span className="font-medium text-slate-200">Backend et MongoDB</span>
-      </div>
-      <p className="mt-1 pl-4 text-slate-400">
         <span aria-live="polite" className={`font-semibold ${view.text}`}>{view.label}</span>
-        {health.checkedAt && <> · vérifié à {timeFormat.format(health.checkedAt)}</>}
-      </p>
+      </div>
+      {health.checkedAt && <p className="mt-1 pl-4 text-slate-400">Vérifié à {timeFormat.format(health.checkedAt)}</p>}
     </div>
   );
 }

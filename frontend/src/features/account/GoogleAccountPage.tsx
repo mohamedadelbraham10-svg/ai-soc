@@ -93,6 +93,7 @@ export default function GoogleAccountPage() {
           </p>
           <p className="text-sm leading-6 text-slate-400">
             Le retrait ferme vos autres sessions. Changer de mot de passe retire aussi ce compte Google.
+            Si vous vous êtes inscrit avec Google, vous n’avez pas de mot de passe : après le retrait, un administrateur devra vous en donner un.
           </p>
           <button className={buttonSecondary} disabled={busy} onClick={() => void remove()} type="button">
             {busy ? 'Retrait…' : 'Retirer ce compte Google'}

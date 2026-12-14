@@ -11,6 +11,8 @@ export type ManagedUser = {
   createdAt: string;
   updatedAt: string;
   lastLoginAt?: string;
+  /** Mission AUTH-04 : inscription avec Google qui attend une décision. */
+  pendingApproval?: true;
 };
 
 export async function fetchManagedUsers(): Promise<ManagedUser[]> {

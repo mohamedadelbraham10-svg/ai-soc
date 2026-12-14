@@ -1,11 +1,15 @@
 # AUTH-02 — Connexion avec Google
 
-Rapport d'implémentation du 14 décembre 2026. La fonction est livrée **désactivée** et n'a été
-essayée qu'avec un faux serveur Google local. **L'essai avec le vrai Google reste à faire.**
+Rapport d'implémentation du 14 décembre 2026. La fonction est livrée **désactivée**. Les tests
+automatiques utilisent un faux serveur Google local ; la liaison et la connexion ont ensuite été
+essayées avec le vrai Google par le responsable du projet, en local.
+
+> Depuis [AUTH-04](auth-04-inscription-google.md), un compte Google inconnu crée une demande
+> d'inscription, à valider par un administrateur. Le reste de ce document est inchangé.
 
 ## Fonctionnement
 
-Google est un second moyen de se connecter à un compte **existant**. Il ne crée aucun compte, ne
+Google est un second moyen de se connecter à un compte **existant**. Il ne
 change aucun rôle et ne remplace pas la double authentification.
 
 1. **Liaison.** Connecté à AI-SOC, l'utilisateur ouvre « Compte Google », confirme son mot de passe
@@ -59,7 +63,7 @@ retirer les deux variables et redémarrer.
 | Accès conservé après un mot de passe changé | Tout changement ou toute réinitialisation du mot de passe retire la liaison |
 | Fixation de session | Identifiant renouvelé au départ et à l'ouverture |
 | Redirection détournée | Pages de retour fixes, construites avec `FRONTEND_ORIGIN` |
-| Existence d'un compte | Compte Google inconnu ou compte désactivé : même message |
+| Existence d'un compte | Compte désactivé ou adresse déjà utilisée : même message |
 | Fuite de secrets | Ni code, ni jeton, ni identifiant ou adresse Google dans les journaux |
 
 Aucun script de Google n'est chargé : la CSP stricte est inchangée. Aucune dépendance n'est ajoutée.
@@ -92,8 +96,8 @@ préparation traite maintenant à part la question sur Google ; leurs vérificat
 
 ## Réserves
 
-1. **Vrai Google non testé.** Les contrôles du faux serveur suivent la documentation de Google, mais
-   seul un essai réel validera l'écran de consentement et l'URI de redirection.
+1. **Essai réel manuel.** La liaison et la connexion fonctionnent avec le vrai Google en local ; cet
+   essai n'est pas automatisé.
 2. **Signature du jeton.** Elle n'est pas vérifiée : le jeton vient directement de Google, en HTTPS,
    en réponse à une requête authentifiée. OpenID Connect Core l'autorise (3.1.3.7, point 6).
 3. **Sécurité du compte Google.** Sans la double authentification d'AI-SOC, qui contrôle le compte

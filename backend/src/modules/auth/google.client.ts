@@ -14,8 +14,11 @@ const CLOCK_TOLERANCE_SECONDS = 60;
 /** Secrets d'une tentative : conservés dans la session côté serveur, jamais envoyés au navigateur. */
 export type GoogleHandshake = { state: string; nonce: string; codeVerifier: string };
 
-/** `subject` est l'identifiant stable du compte Google ; l'adresse ne sert qu'à l'affichage. */
-export type GoogleIdentity = { subject: string; email?: string };
+/**
+ * `subject` est l'identifiant stable du compte Google. L'adresse sert à l'affichage et, si Google l'a
+ * vérifiée (`emailVerified`), à une demande d'inscription.
+ */
+export type GoogleIdentity = { subject: string; email?: string; emailVerified: boolean };
 
 /** `reason` est un motif court, sans donnée reçue de Google. */
 export class GoogleSignInError extends Error {
@@ -44,6 +47,7 @@ const claimsSchema = z.object({
   nonce: z.string(),
   sub: z.string().regex(/^[\x21-\x7e]{1,255}$/),
   email: z.string().max(254).optional(),
+  email_verified: z.boolean().optional(),
 });
 
 export class GoogleClient {
@@ -118,6 +122,6 @@ export class GoogleClient {
     }
     if (claims.exp <= now - CLOCK_TOLERANCE_SECONDS || claims.iat > now + CLOCK_TOLERANCE_SECONDS) throw new GoogleSignInError('token_expired');
     if (!sameSecret(claims.nonce, nonce)) throw new GoogleSignInError('nonce_mismatch');
-    return { subject: claims.sub, ...(claims.email ? { email: claims.email } : {}) };
+    return { subject: claims.sub, ...(claims.email ? { email: claims.email } : {}), emailVerified: claims.email_verified === true };
   }
 }

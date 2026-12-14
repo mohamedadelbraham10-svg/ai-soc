@@ -18,6 +18,8 @@ export interface UserDocument {
   /** Mission AUTH-03 : renouvelé à chaque changement d'adresse ; invalide les sessions ouvertes. */
   sessionEpoch?: string;
   googleLink?: GoogleLink;
+  /** Mission AUTH-04 : inscription Google en attente d'une décision d'un administrateur. */
+  pendingApproval?: true;
   role: UserRole;
   active: boolean;
   createdAt: Date;
@@ -34,6 +36,7 @@ export interface PublicUser {
   createdAt: string;
   updatedAt: string;
   lastLoginAt?: string;
+  pendingApproval?: true;
 }
 
 export interface UserStore {
@@ -76,7 +79,15 @@ export interface UserStore {
   linkGoogle?(current: UserDocument, link: GoogleLink): Promise<'linked' | 'taken' | 'stale'>;
   /** Retire la liaison et invalide les sessions ; null s'il n'y en avait pas. */
   unlinkGoogle?(id: string): Promise<UserDocument | null>;
+  /**
+   * Mission AUTH-04 : compte inactif, en consultation seule, lié à Google. « taken » : l'adresse ou le
+   * compte Google sert déjà. « full » : trop de demandes attendent une décision.
+   */
+  createGoogleSignup?(input: { email: string; passwordHash: string; subject: string; at: Date }): Promise<UserDocument | 'taken' | 'full'>;
 }
+
+/** Mission AUTH-04 : demandes en attente au maximum, pour que personne ne puisse remplir la base. */
+export const MAX_PENDING_SIGNUPS = 50;
 
 export class UserRepository implements UserStore {
   private readonly collection: Collection<UserDocument>;
@@ -149,6 +160,7 @@ export class UserRepository implements UserStore {
         createdAt: 1,
         updatedAt: 1,
         lastLoginAt: 1,
+        pendingApproval: 1,
       })
       .toArray() as UserDocument[];
     return users.map(toPublicUserDetails);
@@ -195,7 +207,8 @@ export class UserRepository implements UserStore {
     }
     await this.collection.updateOne(
       { _id: userId },
-      { $set: { active, updatedAt: new Date() } },
+      // Mission AUTH-04 : accepter ou refuser met fin à l'attente.
+      { $set: { active, updatedAt: new Date() }, $unset: { pendingApproval: '' } },
     );
     if (removesActiveAdmin) await this.ensureAnActiveAdminRemains(userId);
     const updated = await this.collection.findOne({ _id: userId });
@@ -238,6 +251,41 @@ export class UserRepository implements UserStore {
   }
 
   async linkGoogle(current: UserDocument, link: GoogleLink): Promise<'linked' | 'taken' | 'stale'> {
+    const first = await this.tryLinkGoogle(current, link);
+    if (first !== 'taken') return first;
+    // Mission AUTH-04 : un clic sur le bouton Google avant la liaison a pu créer une demande
+    // d'inscription. Son auteur, qui vient de prouver qu'il détient ce compte Google, y renonce.
+    const dropped = await this.collection.deleteOne({ 'googleLink.subject': link.subject, pendingApproval: true, active: false });
+    return dropped.deletedCount === 1 ? this.tryLinkGoogle(current, link) : 'taken';
+  }
+
+  async createGoogleSignup({ email, passwordHash, subject, at }: {
+    email: string; passwordHash: string; subject: string; at: Date;
+  }): Promise<UserDocument | 'taken' | 'full'> {
+    if (await this.collection.countDocuments({ pendingApproval: true }) >= MAX_PENDING_SIGNUPS) return 'full';
+    const emailNormalized = normalizeEmail(email);
+    const user: UserDocument = {
+      _id: new ObjectId(),
+      emailNormalized,
+      displayName: emailNormalized.split('@')[0]!.slice(0, 100),
+      passwordHash,
+      googleLink: { subject, email, linkedAt: at },
+      pendingApproval: true,
+      role: 'viewer',
+      active: false,
+      createdAt: at,
+      updatedAt: at,
+    };
+    try {
+      await this.collection.insertOne(user);
+      return user;
+    } catch (error) {
+      if (isDuplicateKey(error)) return 'taken';
+      throw error;
+    }
+  }
+
+  private async tryLinkGoogle(current: UserDocument, link: GoogleLink): Promise<'linked' | 'taken' | 'stale'> {
     try {
       const result = await this.collection.updateOne(
         { _id: current._id, passwordHash: current.passwordHash, active: true, googleLink: { $exists: false } },
@@ -294,6 +342,7 @@ function toPublicUserDetails(user: UserDocument): PublicUser {
     createdAt: user.createdAt.toISOString(),
     updatedAt: user.updatedAt.toISOString(),
     ...(user.lastLoginAt ? { lastLoginAt: user.lastLoginAt.toISOString() } : {}),
+    ...(user.pendingApproval ? { pendingApproval: true } : {}),
   };
 }
 

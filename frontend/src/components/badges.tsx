@@ -82,6 +82,7 @@ export function ImportStatusBadge({ status }: { status: ImportRecord['status'] }
   return <Badge tone={importStatusTones[status]}>{importStatusLabels[status]}</Badge>;
 }
 
-export function AccountStatusBadge({ active }: { active: boolean }) {
+export function AccountStatusBadge({ active, pending = false }: { active: boolean; pending?: boolean }) {
+  if (pending) return <Badge tone="warning">En attente</Badge>;
   return <Badge tone={active ? 'success' : 'neutral'}>{active ? 'Actif' : 'Désactivé'}</Badge>;
 }

@@ -1,9 +1,12 @@
-// Mission AUTH-02 — connexion avec Google, réservée aux comptes existants qui ont eux-mêmes lié
-// leur compte Google (mot de passe exigé). Aucune inscription, aucune liaison par correspondance
-// d'adresse, aucun effet sur le rôle. Si la double authentification est active, le code par
-// e-mail reste demandé.
+// Mission AUTH-02 — connexion avec Google. Un compte existant doit avoir été lié par son titulaire
+// (mot de passe exigé) : aucune liaison par correspondance d'adresse, aucun effet sur le rôle. Si la
+// double authentification est active, le code par e-mail reste demandé.
+// Mission AUTH-04 — un compte Google inconnu crée une demande d'inscription : compte inactif, en
+// consultation seule, qui n'ouvre aucune session avant l'accord d'un administrateur.
+import { randomBytes } from 'node:crypto';
 import { Router, type Request, type RequestHandler, type Response } from 'express';
 import rateLimit from 'express-rate-limit';
+import { z } from 'zod';
 import type { UserDocument, UserStore } from '../../db/users.js';
 import { credentialTagFor, requireAuthentication } from '../../middleware/auth.js';
 import { validateBody } from '../../shared/http.js';
@@ -14,7 +17,7 @@ import {
   createHandshake, GOOGLE_FLOW_TTL_MS, GoogleSignInError, sameSecret, type GoogleClient, type GoogleIdentity,
 } from './google.client.js';
 import { mailErrorCode } from './otp.service.js';
-import { verifyPassword } from './passwords.js';
+import { hashPassword, verifyPassword } from './passwords.js';
 import { regenerateSession, saveSession } from './session.helpers.js';
 
 /** Départs vers Google par adresse IP. Toutes les demandes comptent. */
@@ -46,6 +49,29 @@ type GoogleRouterOptions = {
 
 export function createGoogleRouter(options: GoogleRouterOptions) {
   const { google, users, frontendOrigin, now, mailer, requireSecureLogin, currentPasswordLimiter, renewSession, signIn } = options;
+  /** Demande d'inscription : renvoie le résultat à afficher et, en cas de refus, son motif. */
+  const requestSignup = async (req: Request, identity: GoogleIdentity): Promise<{ result: string; reason?: string }> => {
+    const email = z.string().trim().email().safeParse(identity.email);
+    if (!users.createGoogleSignup || !identity.emailVerified || !email.success) return { result: 'refused', reason: 'not_linked' };
+    // Adresse déjà utilisée : seul le mot de passe de ce compte permet de le lier.
+    if (await users.findByEmail(email.data)) return { result: 'refused', reason: 'not_linked' };
+    const created = await users.createGoogleSignup({
+      email: email.data,
+      subject: identity.subject,
+      // Mot de passe aléatoire, connu de personne : la connexion par mot de passe reste impossible.
+      passwordHash: await hashPassword(randomBytes(32).toString('base64url')),
+      at: now(),
+    });
+    if (created === 'full') return { result: 'signup_full', reason: 'signup_full' };
+    if (created === 'taken') {
+      // Deux retours simultanés du même compte Google : la demande vient d'être créée par l'autre.
+      const other = await users.findByGoogleSubject?.(identity.subject);
+      return other?.pendingApproval ? { result: 'pending' } : { result: 'refused', reason: 'not_linked' };
+    }
+    logSecurityEvent('auth.google.signup_requested', { level: 'info', ...requestContext(req), userId: created._id.toHexString(), role: created.role });
+    return { result: 'pending' };
+  };
+
   const router = Router();
   const authenticated = requireAuthentication(users);
 
@@ -177,8 +203,11 @@ export function createGoogleRouter(options: GoogleRouterOptions) {
       }
 
       const user = await users.findByGoogleSubject?.(identity.subject);
-      // Compte absent ou désactivé : même résultat affiché, motif dans le journal seulement.
-      if (!user) return refuse('not_linked', 'refused');
+      if (!user) {
+        const { result, reason } = await requestSignup(req, identity);
+        return reason ? refuse(reason, result) : redirect(result);
+      }
+      if (user.pendingApproval) return refuse('pending_approval', 'pending', user._id.toHexString());
       if (!user.active) return refuse('inactive_account', 'refused', user._id.toHexString());
       const outcome = await signIn(req, user);
       if (outcome === 'authenticated') res.redirect(303, `${frontendOrigin}/`);

@@ -117,6 +117,11 @@ export function createAdminRouter(users: UserStore) {
       if (body.data.active !== undefined) {
         if (!users.setActive) throw new Error('Account state update unavailable');
         updated = await users.setActive(params.data.userId, body.data.active);
+        if (updated && before?.pendingApproval) {
+          logSecurityEvent('admin.user.signup_reviewed', {
+            level: 'warn', ...requestContext(req), actorId, targetId, role: updated.role, active: updated.active,
+          });
+        }
         if (updated && before && before.active !== updated.active) {
           logSecurityEvent('admin.user.active_changed', {
             level: 'warn', ...requestContext(req), actorId, targetId, previousActive: before.active, active: updated.active,

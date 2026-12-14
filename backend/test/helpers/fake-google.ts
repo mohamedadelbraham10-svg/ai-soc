@@ -77,7 +77,7 @@ export class FakeGoogle {
     if (!valid) return { status: 400, body: JSON.stringify({ error: 'invalid_grant' }) };
     const issuedAt = Math.floor(this.now() / 1000);
     const claims = {
-      iss: this.origin, aud: fakeGoogleClient.clientId, azp: fakeGoogleClient.clientId, sub: this.subject, email: this.email,
+      iss: this.origin, aud: fakeGoogleClient.clientId, azp: fakeGoogleClient.clientId, sub: this.subject, email: this.email, email_verified: true,
       nonce: pending.nonce, iat: issuedAt, exp: issuedAt + 3600, ...this.claims,
     };
     const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');

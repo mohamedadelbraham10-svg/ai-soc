@@ -44,6 +44,7 @@ export const buttonWarning = `${buttonBase} ${regular} ${warning}`;
 
 export const buttonPrimarySmall = `${buttonBase} ${small} ${primary}`;
 export const buttonSecondarySmall = `${buttonBase} ${small} ${secondary}`;
+export const buttonDangerSmall = `${buttonBase} ${small} ${danger}`;
 
 // Actions de tableau réduites à une icône : le nom accessible et l'infobulle (aria-label, title) sont obligatoires.
 const iconAction = 'inline-grid h-9 w-9 place-items-center rounded-lg border outline-none transition focus-visible:ring-2 disabled:cursor-wait disabled:opacity-60';
