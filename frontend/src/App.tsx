@@ -6,7 +6,8 @@ import { HideIcon, RetryIcon, ShowIcon } from './components/icons';
 import { Notice } from './components/states';
 import { buttonSecondarySmall } from './components/styles';
 import { ApiError, apiRequest, isServerUnreachable, setSessionExpiredHandler } from './lib/api';
-import { AuthContext, useAuth, type SessionUser } from './lib/auth';
+import { AuthContext, useAuth, type OtpChallenge, type PendingOtp, type SessionUser } from './lib/auth';
+import OtpStep from './features/auth/OtpStep';
 import ImportsPage from './features/imports/ImportsPage';
 import EventsPage from './features/events/EventsPage';
 import PredictionsPage from './features/predictions/PredictionsPage';
@@ -17,11 +18,40 @@ import EventDetailPage from './features/events/EventDetailPage';
 import AdminPage from './features/admin/AdminPage';
 import ChangePasswordPage from './features/account/ChangePasswordPage';
 
+// Mission AUTH-01 : simple indicateur (aucun secret) pour reprendre la saisie du code après un
+// rechargement de la page. Le défi lui-même reste côté serveur, lié au cookie HttpOnly.
+const OTP_PENDING_FLAG = 'ai-soc.otp-pending';
+
+function setOtpFlag(pending: boolean): void {
+  try {
+    if (pending) sessionStorage.setItem(OTP_PENDING_FLAG, '1');
+    else sessionStorage.removeItem(OTP_PENDING_FLAG);
+  } catch {
+    // Stockage indisponible : seule la reprise après rechargement est perdue.
+  }
+}
+
+function hasOtpFlag(): boolean {
+  try {
+    return sessionStorage.getItem(OTP_PENDING_FLAG) === '1';
+  } catch {
+    return false;
+  }
+}
+
+/** Codes qui mettent fin à la vérification en cours : retour au formulaire de connexion. */
+const otpInterruptions: Record<string, string> = {
+  OTP_RESTART_REQUIRED: 'Cette vérification n’est plus valable. Reconnectez-vous pour recevoir un nouveau code.',
+  OTP_RATE_LIMITED: 'Trop de tentatives de vérification. Réessayez plus tard.',
+};
+
 function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<SessionUser | null>(null);
   const [loading, setLoading] = useState(true);
   const [sessionExpired, setSessionExpired] = useState(false);
   const [serverUnreachable, setServerUnreachable] = useState(false);
+  const [pendingOtp, setPendingOtp] = useState<PendingOtp | null>(null);
+  const [otpInterrupted, setOtpInterrupted] = useState('');
 
   const refreshSession = useCallback(async () => {
     try {
@@ -40,10 +70,18 @@ function AuthProvider({ children }: { children: ReactNode }) {
       .then(({ user: sessionUser }) => {
         if (active) setUser(sessionUser);
       })
-      .catch((error: unknown) => {
+      .catch(async (error: unknown) => {
         if (!active) return;
         setUser(null);
         setServerUnreachable(isServerUnreachable(error));
+        if (isServerUnreachable(error) || !hasOtpFlag()) return;
+        try {
+          const challenge = await apiRequest<OtpChallenge>('/auth/login/otp');
+          if (active) setPendingOtp({ ...challenge, receivedAt: Date.now() });
+        } catch {
+          // Vérification terminée ou expirée : formulaire de connexion normal.
+          if (active) setOtpFlag(false);
+        }
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -67,13 +105,63 @@ function AuthProvider({ children }: { children: ReactNode }) {
   }, [user]);
 
   async function login(email: string, password: string) {
-    const response = await apiRequest<{ user: SessionUser }>('/auth/login', {
+    setOtpInterrupted('');
+    const response = await apiRequest<{ user: SessionUser } | OtpChallenge>('/auth/login', {
       method: 'POST',
       body: JSON.stringify({ email, password }),
     });
-    setSessionExpired(false);
     setServerUnreachable(false);
+    if ('otpRequired' in response) {
+      setOtpFlag(true);
+      setPendingOtp({ ...response, receivedAt: Date.now() });
+      return 'otp' as const;
+    }
+    setSessionExpired(false);
     setUser(response.user);
+    return 'authenticated' as const;
+  }
+
+  function closeOtp(interruption = '') {
+    setOtpFlag(false);
+    setPendingOtp(null);
+    setOtpInterrupted(interruption);
+  }
+
+  async function verifyOtp(code: string) {
+    try {
+      const response = await apiRequest<{ user: SessionUser }>('/auth/login/otp', {
+        method: 'POST',
+        body: JSON.stringify({ code }),
+      });
+      closeOtp();
+      setSessionExpired(false);
+      setUser(response.user);
+    } catch (error) {
+      const interruption = error instanceof ApiError && error.code ? otpInterruptions[error.code] : undefined;
+      if (!interruption) throw error;
+      closeOtp(interruption);
+    }
+  }
+
+  async function resendOtp() {
+    try {
+      const challenge = await apiRequest<OtpChallenge>('/auth/login/otp/resend', { method: 'POST' });
+      setPendingOtp({ ...challenge, receivedAt: Date.now() });
+    } catch (error) {
+      // Plafond d'envois du compte : le code déjà reçu reste utilisable, l'écran est conservé.
+      if (!(error instanceof ApiError) || error.code !== 'OTP_RESTART_REQUIRED') throw error;
+      closeOtp(otpInterruptions[error.code]);
+    }
+  }
+
+  async function cancelOtp() {
+    try {
+      await apiRequest<void>('/auth/login/otp', { method: 'DELETE' });
+    } catch {
+      // Le défi expire seul en 15 minutes au plus ; l'utilisateur ne doit pas rester bloqué ici.
+    } finally {
+      closeOtp();
+    }
   }
 
   async function logout() {
@@ -86,7 +174,12 @@ function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, logout, sessionExpired, serverUnreachable, refreshSession }}>
+    <AuthContext.Provider
+      value={{
+        user, loading, login, logout, sessionExpired, serverUnreachable, refreshSession,
+        pendingOtp, verifyOtp, resendOtp, cancelOtp, otpInterrupted,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );
@@ -138,7 +231,7 @@ function ServerUnreachableBanner({ onRecovered }: { onRecovered: () => void }) {
 }
 
 function LoginPage() {
-  const { user, login, loading, sessionExpired, serverUnreachable, refreshSession } = useAuth();
+  const { user, login, loading, sessionExpired, serverUnreachable, refreshSession, pendingOtp, otpInterrupted } = useAuth();
   const navigate = useNavigate();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -161,8 +254,10 @@ function LoginPage() {
     setPasswordVisible(false);
     setSubmitting(true);
     try {
-      await login(email, password);
-      navigate('/', { replace: true });
+      const outcome = await login(email, password);
+      // Le mot de passe ne reste pas en mémoire pendant la saisie du code.
+      setPassword('');
+      if (outcome === 'authenticated') navigate('/', { replace: true });
     } catch (requestError) {
       // Serveur injoignable : le bandeau de disponibilité l'explique (pas de message en double).
       if (isServerUnreachable(requestError)) {
@@ -185,64 +280,69 @@ function LoginPage() {
       <div className="relative z-10 w-full max-w-md">
         <div className="flex animate-fade justify-center"><BrandMark /></div>
         <section className="animate-rise relative mt-8 surface p-8 shadow-2xl shadow-black/40 before:pointer-events-none before:absolute before:inset-x-8 before:-top-px before:h-px before:bg-gradient-to-r before:from-transparent before:via-cyan-300/70 before:to-transparent">
-          <h1 className="text-2xl font-bold tracking-tight text-white">Connexion</h1>
-          <p className="mt-2 text-sm text-slate-400">Accès réservé aux comptes créés par l’administrateur.</p>
-          {sessionExpired && (
-            <Notice className="mt-6" tone="info">Votre session a expiré. Reconnectez-vous pour continuer.</Notice>
-          )}
-          {(serverUnreachable || loginUnreachable) && <ServerUnreachableBanner key={String(loginUnreachable)} onRecovered={recovered} />}
+          {pendingOtp ? <OtpStep pending={pendingOtp} /> : (
+            <>
+              <h1 className="text-2xl font-bold tracking-tight text-white">Connexion</h1>
+              <p className="mt-2 text-sm text-slate-400">Accès réservé aux comptes créés par l’administrateur.</p>
+              {sessionExpired && (
+                <Notice className="mt-6" tone="info">Votre session a expiré. Reconnectez-vous pour continuer.</Notice>
+              )}
+              {otpInterrupted && <Notice className="mt-6" tone="warning">{otpInterrupted}</Notice>}
+              {(serverUnreachable || loginUnreachable) && <ServerUnreachableBanner key={String(loginUnreachable)} onRecovered={recovered} />}
 
-          <form className="mt-8 space-y-5" onSubmit={handleSubmit}>
-            <label className="block text-sm font-medium" htmlFor="email">
-              Adresse email
-              <input
-                autoComplete="username"
-                className="mt-2 w-full rounded-lg border border-slate-700/80 bg-slate-950/70 px-3 py-2.5 text-base font-normal shadow-inner shadow-black/20 outline-none transition hover:border-slate-600 focus:border-cyan-400 focus:bg-slate-950 focus:ring-4 focus:ring-cyan-400/15"
-                id="email"
-                maxLength={254}
-                onChange={(event) => setEmail(event.target.value)}
-                required
-                type="email"
-                value={email}
-              />
-            </label>
+              <form className="mt-8 space-y-5" onSubmit={handleSubmit}>
+                <label className="block text-sm font-medium" htmlFor="email">
+                  Adresse email
+                  <input
+                    autoComplete="username"
+                    className="mt-2 w-full rounded-lg border border-slate-700/80 bg-slate-950/70 px-3 py-2.5 text-base font-normal shadow-inner shadow-black/20 outline-none transition hover:border-slate-600 focus:border-cyan-400 focus:bg-slate-950 focus:ring-4 focus:ring-cyan-400/15"
+                    id="email"
+                    maxLength={254}
+                    onChange={(event) => setEmail(event.target.value)}
+                    required
+                    type="email"
+                    value={email}
+                  />
+                </label>
 
-            <div>
-              <label className="block text-sm font-medium" htmlFor="password">Mot de passe</label>
-              <div className="relative mt-2">
-                <input
-                  autoComplete="current-password"
-                  className="password-field w-full rounded-lg border border-slate-700/80 bg-slate-950/70 pl-3 pr-12 py-2.5 text-base font-normal shadow-inner shadow-black/20 outline-none transition hover:border-slate-600 focus:border-cyan-400 focus:bg-slate-950 focus:ring-4 focus:ring-cyan-400/15"
-                  id="password"
-                  maxLength={128}
-                  onChange={(event) => setPassword(event.target.value)}
-                  required
-                  type={passwordVisible ? 'text' : 'password'}
-                  value={password}
-                />
+                <div>
+                  <label className="block text-sm font-medium" htmlFor="password">Mot de passe</label>
+                  <div className="relative mt-2">
+                    <input
+                      autoComplete="current-password"
+                      className="password-field w-full rounded-lg border border-slate-700/80 bg-slate-950/70 pl-3 pr-12 py-2.5 text-base font-normal shadow-inner shadow-black/20 outline-none transition hover:border-slate-600 focus:border-cyan-400 focus:bg-slate-950 focus:ring-4 focus:ring-cyan-400/15"
+                      id="password"
+                      maxLength={128}
+                      onChange={(event) => setPassword(event.target.value)}
+                      required
+                      type={passwordVisible ? 'text' : 'password'}
+                      value={password}
+                    />
+                    <button
+                      aria-controls="password"
+                      aria-label={passwordVisible ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
+                      className="absolute inset-y-0 right-0 grid w-11 place-items-center rounded-r-lg text-slate-400 outline-none transition hover:text-cyan-200 focus-visible:text-cyan-200 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-cyan-400"
+                      onClick={() => setPasswordVisible((visible) => !visible)}
+                      title={passwordVisible ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
+                      type="button"
+                    >
+                      {passwordVisible ? <HideIcon /> : <ShowIcon />}
+                    </button>
+                  </div>
+                </div>
+
+                {error && <p className="text-sm text-rose-300" role="alert">{error}</p>}
+
                 <button
-                  aria-controls="password"
-                  aria-label={passwordVisible ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
-                  className="absolute inset-y-0 right-0 grid w-11 place-items-center rounded-r-lg text-slate-400 outline-none transition hover:text-cyan-200 focus-visible:text-cyan-200 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-cyan-400"
-                  onClick={() => setPasswordVisible((visible) => !visible)}
-                  title={passwordVisible ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
-                  type="button"
+                  className="btn-shine w-full rounded-lg bg-gradient-to-r from-cyan-400 to-sky-400 px-4 py-2.5 font-semibold text-slate-950 shadow-lg shadow-cyan-500/25 transition duration-200 hover:-translate-y-px hover:shadow-cyan-400/40 hover:brightness-110 active:translate-y-0 active:scale-[0.99] disabled:cursor-wait disabled:opacity-60 disabled:hover:translate-y-0"
+                  disabled={submitting}
+                  type="submit"
                 >
-                  {passwordVisible ? <HideIcon /> : <ShowIcon />}
+                  {submitting ? 'Connexion…' : 'Se connecter'}
                 </button>
-              </div>
-            </div>
-
-            {error && <p className="text-sm text-rose-300" role="alert">{error}</p>}
-
-            <button
-              className="btn-shine w-full rounded-lg bg-gradient-to-r from-cyan-400 to-sky-400 px-4 py-2.5 font-semibold text-slate-950 shadow-lg shadow-cyan-500/25 transition duration-200 hover:-translate-y-px hover:shadow-cyan-400/40 hover:brightness-110 active:translate-y-0 active:scale-[0.99] disabled:cursor-wait disabled:opacity-60 disabled:hover:translate-y-0"
-              disabled={submitting}
-              type="submit"
-            >
-              {submitting ? 'Connexion…' : 'Se connecter'}
-            </button>
-          </form>
+              </form>
+            </>
+          )}
         </section>
         <p className="mt-6 text-center text-xs text-slate-400">Plateforme d’analyse des flux réseau · usage local</p>
       </div>

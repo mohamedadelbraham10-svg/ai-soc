@@ -244,7 +244,12 @@ describe('Mission 24C — configuration (AI_SOC_TRUST_PROXY, AI_SOC_ML_SHARED_SE
     expect(() => readConfig({ ...base, NODE_ENV: 'production', AI_SOC_TRUST_PROXY: 'loopback' }))
       .toThrow('AI_SOC_ML_SHARED_SECRET');
     // Depuis la clôture de la Mission 24, MONGODB_DB est aussi obligatoire en production.
-    const config = readConfig({ ...base, NODE_ENV: 'production', MONGODB_DB: 'ai_soc_prod', AI_SOC_TRUST_PROXY: 'loopback', AI_SOC_ML_SHARED_SECRET: sharedSecret });
+    // Depuis la Mission AUTH-01, la double authentification l'est également.
+    const config = readConfig({
+      ...base, NODE_ENV: 'production', MONGODB_DB: 'ai_soc_prod', AI_SOC_TRUST_PROXY: 'loopback', AI_SOC_ML_SHARED_SECRET: sharedSecret,
+      AI_SOC_AUTH_OTP: 'required', AI_SOC_OTP_HMAC_KEY: 'o'.repeat(40), AI_SOC_SMTP_HOST: 'smtp.example.test',
+      AI_SOC_SMTP_PORT: '587', AI_SOC_SMTP_SECURITY: 'starttls', AI_SOC_SMTP_FROM: 'noreply@example.test',
+    });
     expect(config.trustProxy).toBe('loopback');
     expect(config.mlSharedSecret).toBe(sharedSecret);
   });

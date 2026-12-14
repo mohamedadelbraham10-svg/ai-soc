@@ -3,6 +3,7 @@ import { MongoClient } from 'mongodb';
 import { createApp } from './app.js';
 import { readConfig } from './config/env.js';
 import { UserRepository } from './db/users.js';
+import { OtpRepository } from './modules/auth/otp.repository.js';
 import { ImportsRepository } from './modules/imports/imports.repository.js';
 import { PredictionsRepository } from './modules/predictions/predictions.repository.js';
 import { AlertsRepository } from './modules/alerts/alerts.repository.js';
@@ -24,6 +25,8 @@ async function start(): Promise<void> {
   await analysisReservations.ensureIndexes();
   const alerts = new AlertsRepository(db);
   await alerts.ensureIndexes();
+  // Mission AUTH-01 : collections créées seulement si la double authentification est activée.
+  if (config.authOtp) await new OtpRepository(db).ensureIndexes();
 
   const app = createApp({
     db,

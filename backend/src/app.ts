@@ -9,6 +9,9 @@ import { createSessionMiddleware, enforceSessionLifetime } from './middleware/se
 import { noStore, requireSameOrigin } from './middleware/security.js';
 import { createAdminRouter } from './modules/admin/admin.routes.js';
 import { createAuthRouter } from './modules/auth/auth.routes.js';
+import { SmtpOtpMailer, type OtpMailer } from './modules/auth/otp.mailer.js';
+import { OtpRepository, type OtpStore } from './modules/auth/otp.repository.js';
+import { OtpService } from './modules/auth/otp.service.js';
 import { createHealthRouter } from './modules/health/health.routes.js';
 import { createEventsRouter } from './modules/events/events.routes.js';
 import { EventsRepository } from './modules/events/events.repository.js';
@@ -48,6 +51,10 @@ export type AppDependencies = {
   sessionMaxAgeMs?: number;
   /** Durée maximale absolue d'une session (Mission 24C, M24A-05) ; 8 heures par défaut. */
   sessionAbsoluteMaxAgeMs?: number;
+  /** Mission AUTH-01 : utilisés seulement si config.authOtp est défini. */
+  otpStore?: OtpStore;
+  otpMailer?: OtpMailer;
+  otpNow?: () => Date;
 };
 
 export function createApp({
@@ -67,6 +74,9 @@ export function createApp({
   accountLoginLimit,
   sessionMaxAgeMs,
   sessionAbsoluteMaxAgeMs,
+  otpStore,
+  otpMailer,
+  otpNow,
 }: AppDependencies): Express {
   const app = express();
 
@@ -78,7 +88,7 @@ export function createApp({
   app.use(helmet());
   app.use(express.json({ limit: '16kb', type: 'application/json' }));
   app.use(createSessionMiddleware(mongoClient, config, sessionMaxAgeMs, sessionStore));
-  app.use(enforceSessionLifetime(sessionAbsoluteMaxAgeMs));
+  app.use(enforceSessionLifetime(sessionAbsoluteMaxAgeMs, config.authOtp !== undefined));
 
   const api = express.Router();
   api.use(noStore);
@@ -90,7 +100,16 @@ export function createApp({
   const importStore = imports ?? new ImportsRepository(db);
   api.use('/health', createHealthRouter(db));
   api.use(requireSameOrigin(config.frontendOrigin));
-  api.use('/auth', createAuthRouter({ users, isProduction: config.isProduction, loginLimit, accountLoginLimit }));
+  const otp = config.authOtp
+    ? new OtpService({
+      users,
+      store: otpStore ?? new OtpRepository(db),
+      mailer: otpMailer ?? new SmtpOtpMailer(config.authOtp.smtp),
+      hmacKey: config.authOtp.hmacKey,
+      ...(otpNow ? { now: otpNow } : {}),
+    })
+    : undefined;
+  api.use('/auth', createAuthRouter({ users, isProduction: config.isProduction, loginLimit, accountLoginLimit, otp }));
   api.use('/admin', createAdminRouter(users));
   api.use('/imports', createImportsRouter(importStore, users));
   api.use('/events', createEventsRouter(eventStore, users));

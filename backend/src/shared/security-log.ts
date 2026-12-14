@@ -5,7 +5,7 @@
 // déploiement (journald, fichier redirigé, SIEM) se charge de la conservation.
 //
 // Règles :
-//   - jamais de mot de passe, d'empreinte de mot de passe, de cookie, d'identifiant de session ni
+//   - jamais de mot de passe, de code à usage unique, d'empreinte de mot de passe, de cookie, d'identifiant de session ni
 //     de corps de requête : seuls les champs typés ci-dessous existent ;
 //   - les chaînes sont débarrassées des caractères de contrôle et tronquées (pas d'injection de
 //     fausses lignes, pas de ligne démesurée) ;
@@ -20,6 +20,13 @@ export type SecurityEventName =
   | 'auth.login.rate_limited'
   | 'auth.login.https_required'
   | 'auth.logout'
+  | 'auth.otp.sent'
+  | 'auth.otp.send_failed'
+  | 'auth.otp.failure'
+  | 'auth.otp.rate_limited'
+  | 'auth.otp.cancelled'
+  | 'auth.recovery.issued'
+  | 'auth.recovery.refused'
   | 'auth.session.expired'
   | 'auth.session.revoked'
   | 'auth.password.changed'

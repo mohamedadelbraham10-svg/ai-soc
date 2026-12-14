@@ -2,13 +2,16 @@ import { createHash, randomBytes } from 'node:crypto';
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import rateLimit, { type Options as RateLimitOptions } from 'express-rate-limit';
 import argon2 from 'argon2';
-import type { UserStore } from '../../db/users.js';
+import type { UserDocument, UserStore } from '../../db/users.js';
 import { normalizeEmail, toPublicUser } from '../../db/users.js';
 import { credentialTagFor, requireAuthentication } from '../../middleware/auth.js';
 import { validateBody } from '../../shared/http.js';
 import { logSecurityEvent, requestContext } from '../../shared/security-log.js';
 import { changePasswordSchema, loginSchema, type ChangePasswordInput, type LoginInput } from './auth.schemas.js';
+import { beginOtpLogin, createOtpRouter } from './otp.routes.js';
+import type { OtpService } from './otp.service.js';
 import { hashPassword, verifyPassword } from './passwords.js';
+import { destroySession, regenerateSession, saveSession } from './session.helpers.js';
 
 type AuthRouterOptions = {
   users: UserStore;
@@ -17,6 +20,8 @@ type AuthRouterOptions = {
   loginLimit?: number;
   /** Échecs de connexion tolérés par compte (email normalisé) et par fenêtre (Mission 24C). */
   accountLoginLimit?: number;
+  /** Mission AUTH-01 : double authentification par e-mail. Absent : mot de passe seul. */
+  otp?: OtpService | undefined;
 };
 
 /** Mission 24C (M24A-01) : fenêtre et seuils de la protection contre la force brute. */
@@ -41,7 +46,7 @@ function accountRateLimitKey(email: string): string {
 }
 let dummyPasswordHash: Promise<string> | undefined;
 
-function getDummyPasswordHash(): Promise<string> {
+export function getDummyPasswordHash(): Promise<string> {
   dummyPasswordHash ??= argon2.hash(randomBytes(32).toString('hex'), {
     type: argon2.argon2id,
     memoryCost: 19_456,
@@ -51,27 +56,17 @@ function getDummyPasswordHash(): Promise<string> {
   return dummyPasswordHash;
 }
 
-function regenerateSession(req: Request): Promise<void> {
-  return new Promise((resolve, reject) => {
-    req.session.regenerate((error) => (error ? reject(error) : resolve()));
-  });
-}
-
-function saveSession(req: Request): Promise<void> {
-  return new Promise((resolve, reject) => {
-    req.session.save((error) => (error ? reject(error) : resolve()));
-  });
-}
-
 /**
  * Mission 24C (M24A-05) : nouvelle session pour cet utilisateur, avec la date d'authentification
  * (durée maximale absolue) et l'empreinte du mot de passe (révocation après un changement).
+ * Mission AUTH-01 : `secondFactorAt` est présent seulement si un code e-mail a été validé.
  */
-async function openAuthenticatedSession(req: Request, userId: string, passwordHash: string): Promise<void> {
+async function openAuthenticatedSession(req: Request, userId: string, passwordHash: string, secondFactorAt?: number): Promise<void> {
   await regenerateSession(req);
   req.session.userId = userId;
   req.session.authenticatedAt = Date.now();
   req.session.credentialTag = credentialTagFor(passwordHash);
+  if (secondFactorAt !== undefined) req.session.secondFactorAt = secondFactorAt;
   await saveSession(req);
 }
 
@@ -93,17 +88,12 @@ function rateLimitedHandler(event: 'auth.login.rate_limited' | 'auth.password.ra
   };
 }
 
-function destroySession(req: Request): Promise<void> {
-  return new Promise((resolve, reject) => {
-    req.session.destroy((error) => (error ? reject(error) : resolve()));
-  });
-}
-
 export function createAuthRouter({
   users,
   isProduction,
   loginLimit = DEFAULT_LOGIN_FAILURES_PER_IP,
   accountLoginLimit = DEFAULT_LOGIN_FAILURES_PER_ACCOUNT,
+  otp,
 }: AuthRouterOptions) {
   const router = Router();
   // Mission 24C (M24A-01) : seuls les échecs comptent (une réponse < 400 est décomptée). La clé
@@ -157,6 +147,31 @@ export function createAuthRouter({
     next();
   };
 
+  const completeLogin = async (req: Request, res: Response, user: UserDocument, secondFactor?: string): Promise<void> => {
+    const userId = user._id.toHexString();
+    await openAuthenticatedSession(req, userId, user.passwordHash, secondFactor ? Date.now() : undefined);
+    await users.touchLastLogin(user._id);
+    logSecurityEvent('auth.login.success', {
+      level: 'info', ...requestContext(req), userId, role: user.role, ...(secondFactor ? { scope: secondFactor } : {}),
+    });
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).json({ user: toPublicUser(user) });
+  };
+
+  const clearSessionCookie = (res: Response): void => {
+    res.clearCookie(cookieName, {
+      httpOnly: true,
+      secure: isProduction,
+      sameSite: 'lax',
+      path: '/',
+    });
+  };
+
+  if (otp) {
+    router.use('/login/otp', createOtpRouter({ otp, requireSecureLogin, loginIpLimiter, completeLogin, clearSessionCookie }));
+  }
+
   router.post('/login', requireSecureLogin, loginIpLimiter, validateBody(loginSchema), loginAccountLimiter, async (req, res, next) => {
     try {
       const { email, password } = req.body as LoginInput;
@@ -194,12 +209,9 @@ export function createAuthRouter({
         return;
       }
 
-      await openAuthenticatedSession(req, user._id.toHexString(), user.passwordHash);
-      await users.touchLastLogin(user._id);
-      logSecurityEvent('auth.login.success', { level: 'info', ...requestContext(req), userId: user._id.toHexString(), role: user.role });
-
-      res.setHeader('Cache-Control', 'no-store');
-      res.status(200).json({ user: toPublicUser(user) });
+      // Mission AUTH-01 : le mot de passe ne suffit plus ; la session s'ouvre après le code.
+      if (otp) await beginOtpLogin(otp, req, res, user);
+      else await completeLogin(req, res, user);
     } catch (error) {
       next(error);
     }
@@ -215,12 +227,7 @@ export function createAuthRouter({
       const userId = res.locals.currentUser?.id;
       await destroySession(req);
       logSecurityEvent('auth.logout', { level: 'info', ...requestContext(req), ...(userId ? { userId } : {}) });
-      res.clearCookie(cookieName, {
-        httpOnly: true,
-        secure: isProduction,
-        sameSite: 'lax',
-        path: '/',
-      });
+      clearSessionCookie(res);
       res.status(204).end();
     } catch (error) {
       next(error);
@@ -267,7 +274,8 @@ export function createAuthRouter({
           });
           return;
         }
-        await openAuthenticatedSession(req, userId, newHash);
+        // La double authentification déjà validée reste acquise pour cette session.
+        await openAuthenticatedSession(req, userId, newHash, req.session.secondFactorAt);
         logSecurityEvent('auth.password.changed', { level: 'info', ...requestContext(req), userId });
         res.status(204).end();
       } catch (error) {

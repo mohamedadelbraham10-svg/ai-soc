@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { authOtpEnvironment, parseAuthOtpConfig, type AuthOtpConfig } from './auth-otp.js';
 import { parseMlApiBaseUrl } from './ml-api-url.js';
 
 const environmentSchema = z.object({
@@ -19,6 +20,8 @@ const environmentSchema = z.object({
   AI_SOC_ML_SHARED_SECRET: z.string().min(32).max(256).optional(),
   // Empreinte SHA-256 attendue du modèle servi par FastAPI (facultative).
   AI_SOC_ML_MODEL_SHA256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  // Mission AUTH-01 : double authentification par e-mail (voir auth-otp.ts).
+  ...authOtpEnvironment,
 });
 
 export type AppConfig = {
@@ -38,6 +41,8 @@ export type AppConfig = {
   mlSharedSecret?: string;
   /** Mission 24C : empreinte SHA-256 attendue du modèle (refus si différente). */
   mlExpectedModelSha256?: string;
+  /** Mission AUTH-01 : double authentification par e-mail. Absent : désactivée (hors production). */
+  authOtp?: AuthOtpConfig;
 };
 
 export function readConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -68,10 +73,22 @@ export function readConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
       ...(values.MONGODB_DB ? [] : ['MONGODB_DB']),
       ...(values.AI_SOC_TRUST_PROXY === 'loopback' ? [] : ['AI_SOC_TRUST_PROXY=loopback']),
       ...(values.AI_SOC_ML_SHARED_SECRET ? [] : ['AI_SOC_ML_SHARED_SECRET']),
+      ...(values.AI_SOC_AUTH_OTP === 'required' ? [] : ['AI_SOC_AUTH_OTP=required']),
     ];
     if (missing.length > 0) {
       throw new Error(`Configuration invalide. Obligatoire en production : ${missing.join(', ')}`);
     }
+  }
+
+  let authOtp: AuthOtpConfig | undefined;
+  try {
+    authOtp = parseAuthOtpConfig(values, values.NODE_ENV === 'production', [
+      values.SESSION_SECRET,
+      values.SESSION_STORE_HMAC_KEY,
+      ...(values.AI_SOC_ML_SHARED_SECRET ? [values.AI_SOC_ML_SHARED_SECRET] : []),
+    ]);
+  } catch (error) {
+    throw new Error(`Configuration invalide. ${error instanceof Error ? error.message : 'AI_SOC_AUTH_OTP'}`, { cause: error });
   }
 
   return {
@@ -87,6 +104,7 @@ export function readConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
     trustProxy: values.AI_SOC_TRUST_PROXY === 'loopback' ? 'loopback' : false,
     ...(values.AI_SOC_ML_SHARED_SECRET ? { mlSharedSecret: values.AI_SOC_ML_SHARED_SECRET } : {}),
     ...(values.AI_SOC_ML_MODEL_SHA256 ? { mlExpectedModelSha256: values.AI_SOC_ML_MODEL_SHA256 } : {}),
+    ...(authOtp ? { authOtp } : {}),
   };
 }
 

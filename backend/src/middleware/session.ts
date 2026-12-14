@@ -63,17 +63,25 @@ export function hashSessionStoreId(sessionId: string, key: string): string {
  * correctif (sans date d'authentification ni empreinte du mot de passe). La session est
  * régénérée vide (l'ancienne est supprimée du magasin) : les routes protégées répondent ensuite
  * 401, et une nouvelle connexion reste possible avec le même cookie.
+ *
+ * Mission AUTH-01 : avec `requireSecondFactor`, une session ouverte sans code e-mail (donc avant
+ * l'activation de la double authentification) est refusée de la même façon. Toutes les sessions
+ * existantes sont ainsi invalidées à l'activation, sans migration de la base.
  */
-export function enforceSessionLifetime(absoluteMaxAgeMs = SESSION_ABSOLUTE_MAX_AGE_MS): RequestHandler {
+export function enforceSessionLifetime(
+  absoluteMaxAgeMs = SESSION_ABSOLUTE_MAX_AGE_MS,
+  requireSecondFactor = false,
+): RequestHandler {
   return (req, _res, next) => {
     const userId = req.session?.userId;
     if (!userId) {
       next();
       return;
     }
-    const { authenticatedAt, credentialTag } = req.session;
+    const { authenticatedAt, credentialTag, secondFactorAt } = req.session;
     const legacy = typeof authenticatedAt !== 'number' || typeof credentialTag !== 'string';
-    if (!legacy && Date.now() - authenticatedAt < absoluteMaxAgeMs) {
+    const secondFactorMissing = requireSecondFactor && typeof secondFactorAt !== 'number';
+    if (!legacy && !secondFactorMissing && Date.now() - authenticatedAt < absoluteMaxAgeMs) {
       next();
       return;
     }
@@ -81,7 +89,7 @@ export function enforceSessionLifetime(absoluteMaxAgeMs = SESSION_ABSOLUTE_MAX_A
       level: 'info',
       ...requestContext(req),
       userId,
-      reason: legacy ? 'legacy_session' : 'absolute_lifetime',
+      reason: legacy ? 'legacy_session' : secondFactorMissing ? 'second_factor_missing' : 'absolute_lifetime',
     });
     req.session.regenerate((error) => next(error));
   };

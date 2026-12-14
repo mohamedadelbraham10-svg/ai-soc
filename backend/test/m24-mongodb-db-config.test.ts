@@ -18,7 +18,12 @@ const sessionSecret = 'session-secret-for-startup-test-' + 'x'.repeat(8);
 const hmacKey = 'session-hmac-key-for-startup-test-' + 'y'.repeat(8);
 const mlSecret = 'ml-shared-secret-for-startup-test-' + 'z'.repeat(8);
 const base = { SESSION_SECRET: sessionSecret, SESSION_STORE_HMAC_KEY: hmacKey };
-const production = { ...base, NODE_ENV: 'production', AI_SOC_TRUST_PROXY: 'loopback', AI_SOC_ML_SHARED_SECRET: mlSecret };
+// Mission AUTH-01 : la double authentification est aussi obligatoire en production.
+const production = {
+  ...base, NODE_ENV: 'production', AI_SOC_TRUST_PROXY: 'loopback', AI_SOC_ML_SHARED_SECRET: mlSecret,
+  AI_SOC_AUTH_OTP: 'required', AI_SOC_OTP_HMAC_KEY: 'o'.repeat(40), AI_SOC_SMTP_HOST: 'smtp.example.test',
+  AI_SOC_SMTP_PORT: '587', AI_SOC_SMTP_SECURITY: 'starttls', AI_SOC_SMTP_FROM: 'noreply@example.test',
+};
 
 describe('MONGODB_DB — configuration', () => {
   it('développement : repli sur ai_soc_dev seulement si la variable est absente', () => {

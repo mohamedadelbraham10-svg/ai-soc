@@ -1,0 +1,81 @@
+// Mission AUTH-01 — configuration de la double authentification par e-mail.
+//
+// AI_SOC_AUTH_OTP=required active la 2FA ; « disabled » (défaut hors production) conserve la
+// connexion par mot de passe seul et ne crée aucune collection. En production, « required » est
+// obligatoire : le serveur refuse de démarrer sans.
+import { z } from 'zod';
+
+export const authOtpEnvironment = {
+  AI_SOC_AUTH_OTP: z.enum(['required', 'disabled']).optional(),
+  AI_SOC_OTP_HMAC_KEY: z.string().optional(),
+  AI_SOC_SMTP_HOST: z.string().optional(),
+  AI_SOC_SMTP_PORT: z.string().optional(),
+  AI_SOC_SMTP_SECURITY: z.enum(['none', 'starttls', 'tls']).optional(),
+  AI_SOC_SMTP_USER: z.string().optional(),
+  AI_SOC_SMTP_PASSWORD: z.string().optional(),
+  AI_SOC_SMTP_FROM: z.string().optional(),
+};
+
+export type SmtpConfig = {
+  host: string;
+  port: number;
+  security: 'none' | 'starttls' | 'tls';
+  from: string;
+  user?: string;
+  password?: string;
+};
+
+export type AuthOtpConfig = { hmacKey: string; smtp: SmtpConfig };
+
+type Values = {
+  AI_SOC_AUTH_OTP?: 'required' | 'disabled' | undefined;
+  AI_SOC_OTP_HMAC_KEY?: string | undefined;
+  AI_SOC_SMTP_HOST?: string | undefined;
+  AI_SOC_SMTP_PORT?: string | undefined;
+  AI_SOC_SMTP_SECURITY?: 'none' | 'starttls' | 'tls' | undefined;
+  AI_SOC_SMTP_USER?: string | undefined;
+  AI_SOC_SMTP_PASSWORD?: string | undefined;
+  AI_SOC_SMTP_FROM?: string | undefined;
+};
+
+const loopbackHosts = new Set(['127.0.0.1', 'localhost', '::1']);
+
+/** undefined : 2FA désactivée. Les messages citent les variables, jamais leurs valeurs. */
+export function parseAuthOtpConfig(values: Values, isProduction: boolean, otherSecrets: string[]): AuthOtpConfig | undefined {
+  if (values.AI_SOC_AUTH_OTP !== 'required') return undefined;
+
+  const port = Number(values.AI_SOC_SMTP_PORT);
+  const security = values.AI_SOC_SMTP_SECURITY;
+  const host = values.AI_SOC_SMTP_HOST?.trim();
+  const invalid = [
+    ...((values.AI_SOC_OTP_HMAC_KEY?.length ?? 0) >= 32 ? [] : ['AI_SOC_OTP_HMAC_KEY (32 caractères au moins)']),
+    ...(host ? [] : ['AI_SOC_SMTP_HOST']),
+    ...(Number.isInteger(port) && port >= 1 && port <= 65_535 ? [] : ['AI_SOC_SMTP_PORT']),
+    ...(security ? [] : ['AI_SOC_SMTP_SECURITY']),
+    ...(z.email().safeParse(values.AI_SOC_SMTP_FROM).success ? [] : ['AI_SOC_SMTP_FROM']),
+    ...(Boolean(values.AI_SOC_SMTP_USER) === Boolean(values.AI_SOC_SMTP_PASSWORD) ? [] : ['AI_SOC_SMTP_USER et AI_SOC_SMTP_PASSWORD (ensemble)']),
+  ];
+  if (invalid.length > 0) throw new Error(`Double authentification mal configurée : ${invalid.join(', ')}`);
+
+  if (otherSecrets.includes(values.AI_SOC_OTP_HMAC_KEY!)) {
+    throw new Error('Double authentification mal configurée : AI_SOC_OTP_HMAC_KEY doit être différente des autres secrets');
+  }
+  if (isProduction && security === 'none') {
+    throw new Error('Double authentification mal configurée : AI_SOC_SMTP_SECURITY=none est interdit en production');
+  }
+  // Hors production, aucun véritable e-mail : seul un serveur de ce poste (Mailpit) est accepté.
+  if (!isProduction && !loopbackHosts.has(host!.toLowerCase())) {
+    throw new Error('Double authentification mal configurée : hors production, AI_SOC_SMTP_HOST doit être local (Mailpit)');
+  }
+
+  return {
+    hmacKey: values.AI_SOC_OTP_HMAC_KEY!,
+    smtp: {
+      host: host!,
+      port,
+      security: security!,
+      from: values.AI_SOC_SMTP_FROM!,
+      ...(values.AI_SOC_SMTP_USER ? { user: values.AI_SOC_SMTP_USER, password: values.AI_SOC_SMTP_PASSWORD! } : {}),
+    },
+  };
+}

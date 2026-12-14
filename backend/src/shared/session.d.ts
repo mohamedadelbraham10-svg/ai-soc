@@ -7,5 +7,9 @@ declare module 'express-session' {
     authenticatedAt?: number;
     /** Mission 24C (M24A-05) : empreinte courte du hachage du mot de passe au moment de la connexion. */
     credentialTag?: string;
+    /** Mission AUTH-01 : instant de la validation du code e-mail (ms depuis l'époque Unix). */
+    secondFactorAt?: number;
+    /** Mission AUTH-01 : connexion en attente du code. Cette session n'est PAS authentifiée. */
+    pendingChallengeId?: string;
   }
 }
