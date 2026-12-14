@@ -8,6 +8,7 @@ import { ImportsRepository } from './modules/imports/imports.repository.js';
 import { PredictionsRepository } from './modules/predictions/predictions.repository.js';
 import { AlertsRepository } from './modules/alerts/alerts.repository.js';
 import { AnalysisReservationsRepository } from './modules/analysis/analysis-reservations.repository.js';
+import { describeFatalError } from './shared/fatal-error.js';
 
 async function start(): Promise<void> {
   const config = readConfig();
@@ -54,6 +55,6 @@ async function start(): Promise<void> {
 }
 
 start().catch((error: unknown) => {
-  console.error(error instanceof Error ? error.message : 'Échec du démarrage.');
+  console.error(describeFatalError(error, 'Échec du démarrage.'));
   process.exitCode = 1;
 });

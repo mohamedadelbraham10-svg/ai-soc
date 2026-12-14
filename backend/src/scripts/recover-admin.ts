@@ -8,6 +8,7 @@ import { UserRepository } from '../db/users.js';
 import { getDummyPasswordHash } from '../modules/auth/auth.routes.js';
 import { runRecovery } from '../modules/auth/otp.recovery.js';
 import { OtpRepository } from '../modules/auth/otp.repository.js';
+import { describeFatalError } from '../shared/fatal-error.js';
 import { ask, askSecret } from './prompts.js';
 
 async function main(): Promise<void> {
@@ -38,6 +39,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((error: unknown) => {
-  console.error(error instanceof Error ? error.message : 'Échec de la récupération.');
+  console.error(describeFatalError(error, 'Échec de la récupération.'));
   process.exitCode = 1;
 });

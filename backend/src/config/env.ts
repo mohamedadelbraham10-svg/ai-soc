@@ -1,11 +1,13 @@
 import { z } from 'zod';
 import { authOtpEnvironment, parseAuthOtpConfig, type AuthOtpConfig } from './auth-otp.js';
 import { parseMlApiBaseUrl } from './ml-api-url.js';
+import { parseMongoUri } from './mongodb-uri.js';
 
 const environmentSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().min(1).max(65_535).default(3000),
-  MONGODB_URI: z.string().default('mongodb://127.0.0.1:27017'),
+  // Mission MONGODB-05 : serveur local uniquement (voir mongodb-uri.ts).
+  MONGODB_URI: z.string().optional(),
   // Mission 24 (clôture) : pas de valeur par défaut ici. Le repli sur ai_soc_dev n'existe qu'en
   // développement (voir resolveMongoDatabase) ; en production et en test, la base est explicite.
   MONGODB_DB: z.string().trim().min(1).max(63).optional(),
@@ -65,6 +67,13 @@ export function readConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
     throw new Error(`Configuration invalide. ${error instanceof Error ? error.message : 'AI_SOC_ML_API_URL'}`, { cause: error });
   }
 
+  let mongoUri: string;
+  try {
+    mongoUri = parseMongoUri(values.MONGODB_URI);
+  } catch (error) {
+    throw new Error(`Configuration invalide. ${error instanceof Error ? error.message : 'MONGODB_URI'}`, { cause: error });
+  }
+
   // Mission 24C : en production, l'API (HTTP sur 127.0.0.1) est forcément derrière un proxy HTTPS
   // local, et le service ML doit être authentifié. Sans cela, le démarrage est refusé.
   // Mission 24 (clôture) : la base MongoDB doit aussi y être désignée explicitement.
@@ -94,7 +103,7 @@ export function readConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
   return {
     nodeEnv: values.NODE_ENV,
     port: values.PORT,
-    mongoUri: values.MONGODB_URI,
+    mongoUri,
     mongoDb: resolveMongoDatabase(values.NODE_ENV, values.MONGODB_DB),
     frontendOrigin: values.FRONTEND_ORIGIN,
     sessionSecret: values.SESSION_SECRET,

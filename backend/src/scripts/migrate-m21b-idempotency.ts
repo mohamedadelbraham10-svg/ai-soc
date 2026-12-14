@@ -21,6 +21,7 @@ import {
   runM21bMigration,
   type M21bReport,
 } from '../db/migrations/m21b-idempotency.js';
+import { describeFatalError } from '../shared/fatal-error.js';
 import { logLine, parseM21bArguments } from './m21b-cli.js';
 
 function printReport(report: M21bReport): void {
@@ -88,6 +89,6 @@ async function main(): Promise<number> {
 main().then((code) => {
   process.exitCode = code;
 }).catch((error: unknown) => {
-  logLine(`ERREUR : ${error instanceof Error ? error.message : 'échec de la migration.'}`);
+  logLine(`ERREUR : ${describeFatalError(error, 'échec de la migration.')}`);
   process.exitCode = 1;
 });

@@ -21,6 +21,7 @@ import {
   runM21bRollback,
   type M21bRollbackReport,
 } from '../db/migrations/m21b-rollback.js';
+import { describeFatalError } from '../shared/fatal-error.js';
 import { logLine, parseM21bArguments } from './m21b-cli.js';
 
 function printReport(report: M21bRollbackReport): void {
@@ -83,6 +84,6 @@ async function main(): Promise<number> {
 main().then((code) => {
   process.exitCode = code;
 }).catch((error: unknown) => {
-  logLine(`ERREUR : ${error instanceof Error ? error.message : 'échec du retour arrière.'}`);
+  logLine(`ERREUR : ${describeFatalError(error, 'échec du retour arrière.')}`);
   process.exitCode = 1;
 });

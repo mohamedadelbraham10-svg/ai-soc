@@ -1,4 +1,5 @@
 import type { Db, Document, ObjectId } from 'mongodb';
+import { parseMongoUri } from '../../config/mongodb-uri.js';
 
 /**
  * Migration M21B : consolidation atomique de l'idempotence des alertes et des prédictions.
@@ -121,6 +122,8 @@ export function assertMigrationTarget(
     throw new Error('L’URI ne doit pas contenir de nom de base : la base cible est fournie séparément, sans ambiguïté.');
   }
   if (uri.toLowerCase().includes(DEV_DATABASE_NAME)) throw new Error('URI faisant référence à la base de développement : arrêt.');
+  // Mission MONGODB-05 : même politique que MONGODB_URI (options limitées, pas de proxy).
+  parseMongoUri(uri);
   return { host: parsed.host, databaseName, devTarget: databaseName === DEV_DATABASE_NAME };
 }
 

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { readConfig } from '../config/env.js';
 import { UserRepository, normalizeEmail } from '../db/users.js';
 import { hashPassword } from '../modules/auth/passwords.js';
+import { describeFatalError } from '../shared/fatal-error.js';
 import { ask, askSecret } from './prompts.js';
 
 const bootstrapIdentitySchema = z.object({
@@ -54,6 +55,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((error: unknown) => {
-  console.error(error instanceof Error ? error.message : 'Échec de création du compte.');
+  console.error(describeFatalError(error, 'Échec de création du compte.'));
   process.exitCode = 1;
 });
