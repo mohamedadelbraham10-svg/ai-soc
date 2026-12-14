@@ -4,10 +4,10 @@ import { ApiError } from '../../lib/api';
 import { deletePrediction, fetchPredictions, type PredictionFilters, type PredictionRecord } from './predictionsApi';
 import { useAuth } from '../../lib/auth';
 import { PageHeader } from '../../components/ui';
-import { buttonDangerSmall, buttonPrimary, buttonSecondary, inputClass, labelClass, sectionTitleClass, tableClass, tableHeadRowClass, tableRowClass, tableScrollClass, thClass } from '../../components/styles';
+import { buttonPrimary, buttonSecondary, iconDangerClass, iconViewClass, inputClass, labelClass, sectionTitleClass, tableClass, tableHeadRowClass, tableRowClass, tableScrollClass, thClass } from '../../components/styles';
 import { PredictionResultBadge } from '../../components/badges';
 import { EmptyState, ErrorState, LoadingState, Notice } from '../../components/states';
-import { SparkIcon } from '../../components/icons';
+import { DeleteIcon, ShowIcon, SparkIcon } from '../../components/icons';
 import { formatDateTime } from '../../lib/format';
 
 function formatScore(value: number): string {
@@ -196,16 +196,20 @@ export default function PredictionsPage() {
                     <td className="px-3 py-3">{item.modelVersion}</td>
                     <td className="whitespace-nowrap px-3 py-3">{formatDateTime(item.createdAt)}</td>
                     <td className="px-3 py-3 font-mono text-xs break-all">{item.triggeredBy}</td>
-                    <td className="px-3 py-3"><Link className="text-cyan-300 underline" to={`/predictions/${encodeURIComponent(item.id)}`}>Consulter</Link></td>
+                    <td className="px-3 py-3"><Link aria-label="Consulter" className={iconViewClass} title="Consulter" to={`/predictions/${encodeURIComponent(item.id)}`}><ShowIcon className="h-4 w-4" /></Link></td>
                     {canDelete && (
                       <td className="px-3 py-3">
                         <button
-                          className={buttonDangerSmall}
+                          aria-label={deletingId === item.id ? 'Suppression…' : 'Supprimer'}
+                          className={iconDangerClass}
                           disabled={deletingId === item.id}
                           onClick={() => void removePrediction(item)}
+                          title="Supprimer"
                           type="button"
                         >
-                          {deletingId === item.id ? 'Suppression…' : 'Supprimer'}
+                          {deletingId === item.id
+                            ? <span aria-hidden="true" className="h-4 w-4 animate-spin rounded-full border-2 border-rose-300/30 border-t-rose-300" />
+                            : <DeleteIcon className="h-4 w-4" />}
                         </button>
                       </td>
                     )}

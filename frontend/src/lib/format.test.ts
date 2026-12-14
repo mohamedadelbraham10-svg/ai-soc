@@ -1,10 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { formatDateTime, formatDateTimePrecise, formatFileSize, formatInteger, formatPercent } from './format';
+import { formatDuration, formatScore, formatDateTime, formatDateTimePrecise, formatFileSize, formatInteger, formatPercent } from './format';
 
 // Intl insère une espace fine insécable (U+202F) comme séparateur de milliers en français.
 const nnbsp = ' ';
 
 describe('formatage des nombres (fr-FR)', () => {
+  it('arrondit un score à 4 décimales et exprime une durée dans une unité lisible', () => {
+    expect(formatScore(0.7057128296168661)).toBe('0,7057');
+    expect(formatScore(0.5)).toBe('0,5000');
+    expect(formatDuration(82.5)).toBe('82,5 ms');
+    expect(formatDuration(12000)).toBe('12 s');
+    expect(formatDuration(60000)).toBe('1 min');
+    expect(formatDuration(86000)).toBe('1 min 26 s');
+  });
+
   it('sépare les milliers et laisse les petits nombres inchangés', () => {
     expect(formatInteger(0)).toBe('0');
     expect(formatInteger(999)).toBe('999');

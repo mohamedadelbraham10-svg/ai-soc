@@ -5,10 +5,13 @@ import { useAuth } from '../../lib/auth';
 import { fetchEvent, type EventRecord } from './eventsApi';
 import { createPrediction, fetchPredictions, type PredictionRecord } from '../predictions/predictionsApi';
 import { PageHeader } from '../../components/ui';
-import { buttonPrimary, sectionTitleClass } from '../../components/styles';
-import { PredictionResultBadge } from '../../components/badges';
-import { ErrorState, LoadingState } from '../../components/states';
-import { formatDateTimePrecise, formatInteger } from '../../lib/format';
+import { buttonPrimary, buttonSecondarySmall } from '../../components/styles';
+import { PredictionResultBadge, SeverityBadge } from '../../components/badges';
+import { EmptyState, ErrorState, LoadingState } from '../../components/states';
+import { formatDateTimePrecise } from '../../lib/format';
+import { DetailSection, ScoreGauge } from '../../components/details';
+import { ActivityIcon, NetworkIcon, SparkIcon, TraceIcon, WarningIcon } from '../../components/icons';
+import { EventContent, EventTraceability } from './EventFacts';
 import { AnalysisFailureNotice } from '../predictions/AnalysisFailure';
 import { analysisFailureFrom, type AnalysisFailureInfo } from '../predictions/analysisFailureInfo';
 
@@ -78,58 +81,64 @@ export default function EventDetailPage() {
         eyebrow="Investigation"
         title="Détail de l'événement"
         back={{ to: '/events', label: 'Retour à la liste' }}
+        description={event && <p>{event.kind === 'network_flow' ? 'Flux réseau' : 'Événement de sécurité'} · observé le {formatDateTimePrecise(event.observedAt)}</p>}
+        actions={event?.event?.severity && <SeverityBadge severity={event.event.severity} />}
       />
       {loading && <LoadingState className="mt-6">Chargement du détail…</LoadingState>}
       {!loading && error && <ErrorState className="mt-6" onRetry={eventId ? retryLoad : undefined}>{error}</ErrorState>}
       {!loading && event && (
         <>
-          <section className="mt-6 surface p-5">
-            <dl className="grid gap-4 text-sm sm:grid-cols-2">
-              <div><dt className="text-slate-400">ID</dt><dd className="mt-1 break-all">{event.id}</dd></div>
-              <div><dt className="text-slate-400">Profil d'import</dt><dd className="mt-1">{event.profile}</dd></div>
-              <div><dt className="text-slate-400">IP source</dt><dd className="mt-1">{event.source?.ip ?? '—'}</dd></div>
-              <div><dt className="text-slate-400">Port source</dt><dd className="mt-1">{event.source?.port ?? '—'}</dd></div>
-              <div><dt className="text-slate-400">IP destination</dt><dd className="mt-1">{event.destination?.ip ?? '—'}</dd></div>
-              <div><dt className="text-slate-400">Port destination</dt><dd className="mt-1">{event.destination?.port ?? '—'}</dd></div>
-              <div><dt className="text-slate-400">Protocole</dt><dd className="mt-1">{event.protocol?.toUpperCase() ?? '—'}</dd></div>
-              <div><dt className="text-slate-400">Paquets</dt><dd className="mt-1">{typeof event.flow?.packets === 'number' ? formatInteger(event.flow.packets) : '—'}</dd></div>
-              <div><dt className="text-slate-400">Octets</dt><dd className="mt-1">{typeof event.flow?.bytes === 'number' ? formatInteger(event.flow.bytes) : '—'}</dd></div>
-              <div><dt className="text-slate-400">Durée (ms)</dt><dd className="mt-1">{event.flow?.durationMs ?? '—'}</dd></div>
-              <div><dt className="text-slate-400">Date</dt><dd className="mt-1">{formatDateTimePrecise(event.observedAt)}</dd></div>
-              <div><dt className="text-slate-400">Import</dt><dd className="mt-1 break-all">{event.importId}</dd></div>
-            </dl>
-          </section>
-          <section className="mt-5 surface p-5">
-            <h2 className={sectionTitleClass}>Prédictions associées</h2>
-            {canAnalyze && event.kind === 'network_flow' && event.profile === 'network-flow-v1' && (
-              <div className="mt-3">
+          <DetailSection
+            className="mt-6"
+            icon={event.kind === 'network_flow' ? NetworkIcon : WarningIcon}
+            id="event-content-title"
+            title={event.kind === 'network_flow' ? 'Flux réseau' : 'Événement de sécurité'}
+          >
+            <EventContent event={event} />
+          </DetailSection>
+          <div className="mt-5 grid items-start gap-5 lg:grid-cols-2">
+            <DetailSection
+              action={canAnalyze && event.kind === 'network_flow' && event.profile === 'network-flow-v1' && (
                 <button
                   className={buttonPrimary}
                   disabled={analysisLoading}
                   onClick={() => void analyzeEvent()}
                   type="button"
                 >
+                  <ActivityIcon className="h-4 w-4" />
                   {analysisLoading ? 'Analyse en cours…' : 'Analyser'}
                 </button>
-                {analysisError && <AnalysisFailureNotice failure={analysisError} />}
-              </div>
-            )}
-            {predictions.length === 0
-              ? <p className="mt-3 text-sm text-slate-400">Aucune prédiction associée.</p>
-              : <ul className="mt-3 space-y-3">
-                {predictions.map((prediction, index) => (
-                  <li className="rounded-lg border border-slate-800 bg-slate-950 p-4" key={prediction.id}>
-                    {index === 0 && <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-cyan-300">Dernière analyse</p>}
-                    <PredictionResultBadge anomaly={prediction.result.anomaly} />
-                    <p className="mt-1 text-sm text-slate-400">Score {prediction.result.score} · seuil {prediction.result.threshold}</p>
-                    {prediction.result.anomaly
-                      ? <p className="mt-2 text-sm text-slate-400">Le score est supérieur au seuil défini par le modèle. Ce résultat ne constitue pas une confirmation d’attaque.</p>
-                      : <p className="mt-2 text-sm text-slate-400">Le score est inférieur ou égal au seuil. Aucun signal d’anomalie n’a été produit par le modèle.</p>}
-                    <Link className="mt-2 inline-block text-sm text-cyan-300 underline" to={`/predictions/${encodeURIComponent(prediction.id)}`}>Consulter la prédiction</Link>
-                  </li>
-                ))}
-              </ul>}
-          </section>
+              )}
+              icon={SparkIcon}
+              id="event-predictions-title"
+              title="Prédictions associées"
+            >
+              {analysisError && <AnalysisFailureNotice className="mb-4" failure={analysisError} />}
+              {predictions.length === 0
+                ? <EmptyState icon={SparkIcon} title="Aucune prédiction associée.">{event.kind === 'network_flow' ? 'Le résultat du modèle apparaîtra ici après une analyse.' : 'Seuls les flux réseau peuvent être analysés par le modèle.'}</EmptyState>
+                : <ul className="space-y-4">
+                  {predictions.map((prediction, index) => (
+                    <li className="rounded-xl border border-slate-800 bg-slate-950/50 p-4" key={prediction.id}>
+                      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                        <PredictionResultBadge anomaly={prediction.result.anomaly} />
+                        {index === 0 && <p className="text-xs font-semibold uppercase tracking-wide text-cyan-300">Dernière analyse</p>}
+                      </div>
+                      <ScoreGauge anomaly={prediction.result.anomaly} score={prediction.result.score} threshold={prediction.result.threshold} />
+                      <p className="mt-3 text-sm leading-6 text-slate-300">
+                        {prediction.result.anomaly
+                          ? 'Le score est supérieur au seuil défini par le modèle. Ce résultat ne constitue pas une confirmation d’attaque.'
+                          : 'Le score est inférieur ou égal au seuil. Aucun signal d’anomalie n’a été produit par le modèle.'}
+                      </p>
+                      <p className="mt-2 break-words font-mono text-xs text-slate-400">Score {prediction.result.score} · seuil {prediction.result.threshold}</p>
+                      <Link className={`${buttonSecondarySmall} mt-4`} to={`/predictions/${encodeURIComponent(prediction.id)}`}>Consulter la prédiction</Link>
+                    </li>
+                  ))}
+                </ul>}
+            </DetailSection>
+            <DetailSection icon={TraceIcon} id="event-trace-title" title="Traçabilité">
+              <EventTraceability event={event} />
+            </DetailSection>
+          </div>
         </>
       )}
     </div>

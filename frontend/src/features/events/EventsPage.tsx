@@ -5,13 +5,13 @@ import { useAuth } from '../../lib/auth';
 import { createPrediction, fetchPredictions, type PredictionRecord } from '../predictions/predictionsApi';
 import { fetchEvent, fetchEvents, type EventFilters, type EventRecord } from './eventsApi';
 import { PageHeader } from '../../components/ui';
-import { buttonPrimary, buttonSecondary, inputClass, labelClass, sectionTitleClass, tableClass, tableHeadRowClass, tableRowClass, tableScrollClass, thClass } from '../../components/styles';
+import { buttonPrimary, buttonSecondary, iconViewClass, inputClass, labelClass, sectionTitleClass, tableClass, tableHeadRowClass, tableRowClass, tableScrollClass, thClass } from '../../components/styles';
 import { EmptyState, ErrorState, LoadingState, Notice } from '../../components/states';
-import { ActivityIcon } from '../../components/icons';
+import { ActivityIcon, ShowIcon } from '../../components/icons';
 import { AnalysisFailureNotice } from '../predictions/AnalysisFailure';
 import { analysisFailureFrom, type AnalysisFailureInfo } from '../predictions/analysisFailureInfo';
 import { PredictionResultBadge, SeverityBadge } from '../../components/badges';
-import { severityLabels } from '../../lib/labels';
+import { EventContent, EventTraceability } from './EventFacts';
 import { formatDateTime, formatDateTimePrecise, formatInteger } from '../../lib/format';
 
 function formatEndpoint(endpoint?: EventRecord['source']): string {
@@ -294,8 +294,8 @@ export default function EventsPage() {
                     <td className="px-3 py-3">{formatEndpoint(item.source)}</td>
                     <td className="px-3 py-3">{formatEndpoint(item.destination)}</td>
                     <td className="px-3 py-3">{item.protocol?.toUpperCase() ?? '—'}</td>
-                    <td className="px-3 py-3">{item.event?.severity ? <SeverityBadge severity={item.event.severity} /> : (item.flow ? (item.flow.bytes === undefined ? '— octets' : `${formatInteger(item.flow.bytes)} octets`) : '—')}</td>
-                    <td className="px-3 py-3"><Link className="text-cyan-300 underline underline-offset-4" to={`/events/${encodeURIComponent(item.id)}`}>Consulter</Link></td>
+                    <td className="whitespace-nowrap px-3 py-3">{item.event?.severity ? <SeverityBadge severity={item.event.severity} /> : (item.flow ? (item.flow.bytes === undefined ? '— octets' : `${formatInteger(item.flow.bytes)} octets`) : '—')}</td>
+                    <td className="px-3 py-3"><Link aria-label="Consulter" className={iconViewClass} title="Consulter" to={`/events/${encodeURIComponent(item.id)}`}><ShowIcon className="h-4 w-4" /></Link></td>
                   </tr>
                 ))}
               </tbody>
@@ -313,17 +313,12 @@ export default function EventsPage() {
           </div>
           {detailLoading && <LoadingState className="mt-4">Chargement du détail…</LoadingState>}
           {detailError && <Notice className="mt-4" tone="error">{detailError}</Notice>}
-          {selectedEvent && <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
-            <div><dt className="text-slate-400">Identifiant</dt><dd className="mt-1 break-all">{selectedEvent.id}</dd></div>
-            <div><dt className="text-slate-400">Import</dt><dd className="mt-1 break-all">{selectedEvent.importId}</dd></div>
-            <div><dt className="text-slate-400">Enregistrement</dt><dd className="mt-1">{selectedEvent.recordNumber}</dd></div>
-            <div><dt className="text-slate-400">Type</dt><dd className="mt-1">{selectedEvent.kind}</dd></div>
-            <div><dt className="text-slate-400">Observé le</dt><dd className="mt-1">{formatDateTimePrecise(selectedEvent.observedAt)}</dd></div>
-            <div><dt className="text-slate-400">Reçu le</dt><dd className="mt-1">{formatDateTimePrecise(selectedEvent.ingestedAt)}</dd></div>
-            {selectedEvent.flow && <div><dt className="text-slate-400">Flux</dt><dd className="mt-1">{typeof selectedEvent.flow.bytes === 'number' ? formatInteger(selectedEvent.flow.bytes) : '—'} octets · {typeof selectedEvent.flow.packets === 'number' ? formatInteger(selectedEvent.flow.packets) : '—'} paquets · {selectedEvent.flow.durationMs ?? '—'} ms</dd></div>}
-            {selectedEvent.event && <div><dt className="text-slate-400">Événement</dt><dd className="mt-1">{selectedEvent.event.type ?? '—'} · {selectedEvent.event.severity ? severityLabels[selectedEvent.event.severity] : '—'}{selectedEvent.event.action ? ` · ${selectedEvent.event.action}` : ''}</dd></div>}
-            {selectedEvent.event?.message && <div className="sm:col-span-2"><dt className="text-slate-400">Message</dt><dd className="mt-1 whitespace-pre-wrap break-words">{selectedEvent.event.message}</dd></div>}
-          </dl>}
+          {selectedEvent && (
+            <div className="mt-5 space-y-5">
+              <EventContent event={selectedEvent} />
+              <EventTraceability event={selectedEvent} />
+            </div>
+          )}
           {selectedEvent && selectedEvent.kind === 'network_flow' && selectedEvent.profile === 'network-flow-v1' && (
             <div className="mt-5 border-t border-slate-800 pt-4">
               {canAnalyze && <button

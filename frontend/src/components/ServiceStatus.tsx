@@ -79,7 +79,6 @@ export default function ServiceStatus() {
         <span aria-live="polite" className={`font-semibold ${view.text}`}>{view.label}</span>
         {health.checkedAt && <> · vérifié à {timeFormat.format(health.checkedAt)}</>}
       </p>
-      <p className="mt-0.5 pl-4 text-slate-400">Service ML non vérifié ici</p>
     </div>
   );
 }

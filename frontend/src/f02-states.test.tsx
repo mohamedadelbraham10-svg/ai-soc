@@ -174,7 +174,7 @@ describe('Mission F-02 — indicateur de disponibilité (GET /api/v1/health)', (
 
     expect(await screen.findByText('Opérationnels')).toBeInTheDocument();
     expect(screen.getByText('Backend et MongoDB')).toBeInTheDocument();
-    expect(screen.getByText('Service ML non vérifié ici')).toBeInTheDocument();
+    expect(screen.getByTitle(/Le service ML n’est pas vérifié par cet indicateur/)).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith('/api/v1/health', expect.objectContaining({ method: 'GET' }));
   });
 

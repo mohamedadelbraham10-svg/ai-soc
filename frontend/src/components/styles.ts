@@ -44,7 +44,11 @@ export const buttonWarning = `${buttonBase} ${regular} ${warning}`;
 
 export const buttonPrimarySmall = `${buttonBase} ${small} ${primary}`;
 export const buttonSecondarySmall = `${buttonBase} ${small} ${secondary}`;
-export const buttonDangerSmall = `${buttonBase} ${small} ${danger}`;
+
+// Actions de tableau réduites à une icône : le nom accessible et l'infobulle (aria-label, title) sont obligatoires.
+const iconAction = 'inline-grid h-9 w-9 place-items-center rounded-lg border outline-none transition focus-visible:ring-2 disabled:cursor-wait disabled:opacity-60';
+export const iconViewClass = `${iconAction} border-cyan-400/25 bg-cyan-400/[0.07] text-cyan-300 hover:border-cyan-300/60 hover:bg-cyan-400/15 hover:text-cyan-100 focus-visible:ring-cyan-400`;
+export const iconDangerClass = `${iconAction} border-rose-400/25 bg-rose-400/[0.07] text-rose-300 hover:border-rose-300/60 hover:bg-rose-400/15 hover:text-rose-100 focus-visible:ring-rose-400`;
 
 // Tableaux : convention unique (en-têtes en casse normale, sans majuscules intégrales).
 // La largeur minimale reste propre à chaque tableau (défilement horizontal sur petit écran).

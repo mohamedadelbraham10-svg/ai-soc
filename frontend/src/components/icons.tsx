@@ -16,6 +16,9 @@ import {
   BrainCircuit,
   CircleCheck,
   Clock,
+  Copy,
+  Fingerprint,
+  MessageSquare,
   Database,
   Eye,
   EyeOff,
@@ -28,6 +31,7 @@ import {
   SearchCheck,
   ShieldCheck,
   Siren,
+  Trash2,
   Sparkles,
   TriangleAlert,
   Upload,
@@ -55,6 +59,10 @@ export function UploadIcon(props: IconProps) { return <Glyph icon={Upload} {...p
 export function UsersIcon(props: IconProps) { return <Glyph icon={Users} {...props} />; }
 export function KeyIcon(props: IconProps) { return <Glyph icon={KeyRound} {...props} />; }
 export function ShowIcon(props: IconProps) { return <Glyph icon={Eye} {...props} />; }
+export function DeleteIcon(props: IconProps) { return <Glyph icon={Trash2} {...props} />; }
+export function CopyIcon(props: IconProps) { return <Glyph icon={Copy} {...props} />; }
+export function TraceIcon(props: IconProps) { return <Glyph icon={Fingerprint} {...props} />; }
+export function CommentIcon(props: IconProps) { return <Glyph icon={MessageSquare} {...props} />; }
 export function HideIcon(props: IconProps) { return <Glyph icon={EyeOff} {...props} />; }
 export function LogoutIcon(props: IconProps) { return <Glyph icon={LogOut} {...props} />; }
 export function MenuIcon(props: IconProps) { return <Glyph icon={Menu} {...props} />; }
