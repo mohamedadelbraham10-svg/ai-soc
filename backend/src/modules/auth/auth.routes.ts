@@ -10,7 +10,10 @@ import { logSecurityEvent, requestContext } from '../../shared/security-log.js';
 import { createAccountRouter } from './account.routes.js';
 import type { AccountService } from './account.service.js';
 import { changePasswordSchema, loginSchema, type ChangePasswordInput, type LoginInput } from './auth.schemas.js';
-import { beginOtpLogin, createOtpRouter } from './otp.routes.js';
+import type { AccountMailer } from './account.mail.js';
+import type { GoogleClient } from './google.client.js';
+import { createGoogleRouter } from './google.routes.js';
+import { beginOtpLogin, createOtpRouter, openOtpChallenge } from './otp.routes.js';
 import type { OtpService } from './otp.service.js';
 import { hashPassword, verifyPassword } from './passwords.js';
 import { destroySession, regenerateSession, saveSession } from './session.helpers.js';
@@ -26,6 +29,11 @@ type AuthRouterOptions = {
   otp?: OtpService | undefined;
   /** Mission AUTH-03 : changement d'adresse et mot de passe oublié. Absent : indisponibles. */
   account?: AccountService | undefined;
+  /** Mission AUTH-02 : connexion avec Google. Absent : désactivée. */
+  google?: GoogleClient | undefined;
+  frontendOrigin: string;
+  mailer?: AccountMailer | undefined;
+  now?: () => Date;
 };
 
 /** Mission 24C (M24A-01) : fenêtre et seuils de la protection contre la force brute. */
@@ -99,6 +107,10 @@ export function createAuthRouter({
   accountLoginLimit = DEFAULT_LOGIN_FAILURES_PER_ACCOUNT,
   otp,
   account,
+  google,
+  frontendOrigin,
+  mailer,
+  now = () => new Date(),
 }: AuthRouterOptions) {
   const router = Router();
   // Mission 24C (M24A-01) : seuls les échecs comptent (une réponse < 400 est décomptée). La clé
@@ -152,14 +164,17 @@ export function createAuthRouter({
     next();
   };
 
-  const completeLogin = async (req: Request, res: Response, user: UserDocument, secondFactor?: string): Promise<void> => {
+  const startSession = async (req: Request, user: UserDocument, secondFactor?: string, scope = secondFactor): Promise<void> => {
     const userId = user._id.toHexString();
     await openAuthenticatedSession(req, user, secondFactor ? Date.now() : undefined);
     await users.touchLastLogin(user._id);
     logSecurityEvent('auth.login.success', {
-      level: 'info', ...requestContext(req), userId, role: user.role, ...(secondFactor ? { scope: secondFactor } : {}),
+      level: 'info', ...requestContext(req), userId, role: user.role, ...(scope ? { scope } : {}),
     });
+  };
 
+  const completeLogin = async (req: Request, res: Response, user: UserDocument, secondFactor?: string): Promise<void> => {
+    await startSession(req, user, secondFactor);
     res.setHeader('Cache-Control', 'no-store');
     res.status(200).json({ user: toPublicUser(user) });
   };
@@ -289,13 +304,31 @@ export function createAuthRouter({
     },
   );
 
+  // La double authentification déjà validée reste acquise, comme pour un changement de mot de passe.
+  const renewSession = (req: Request, user: UserDocument) => openAuthenticatedSession(req, user, req.session.secondFactorAt);
+
   router.use(createAccountRouter({
     account,
     users,
     requireSecureLogin,
     currentPasswordLimiter: passwordChangeLimiter,
-    // La double authentification déjà validée reste acquise, comme pour un changement de mot de passe.
-    renewSession: (req, user) => openAuthenticatedSession(req, user, req.session.secondFactorAt),
+    renewSession,
+  }));
+
+  router.use('/google', createGoogleRouter({
+    google,
+    users,
+    frontendOrigin,
+    now,
+    mailer,
+    requireSecureLogin,
+    currentPasswordLimiter: passwordChangeLimiter,
+    renewSession,
+    signIn: async (req, user) => {
+      if (otp) return await openOtpChallenge(otp, req, user) ? 'otp' : 'rate_limited';
+      await startSession(req, user, undefined, 'google');
+      return 'authenticated';
+    },
   }));
 
   return router;

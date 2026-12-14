@@ -38,3 +38,8 @@ export const passwordResetConfirmSchema = z
 export type EmailChangeInput = z.infer<typeof emailChangeSchema>;
 export type PasswordResetRequestInput = z.infer<typeof passwordResetRequestSchema>;
 export type PasswordResetConfirmInput = z.infer<typeof passwordResetConfirmSchema>;
+
+/** Mission AUTH-02 : liaison d'un compte Google. */
+export const googleLinkSchema = z.object({ currentPassword: z.string().min(1).max(128) }).strict();
+
+export type GoogleLinkInput = z.infer<typeof googleLinkSchema>;

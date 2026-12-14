@@ -49,8 +49,10 @@ describe('Mission F-02 — session et disponibilité', () => {
     });
     render(<App />);
 
-    expect(await screen.findByRole('heading', { name: 'Connexion' })).toBeInTheDocument();
-    expect(screen.getByText('Votre session a expiré. Reconnectez-vous pour continuer.')).toBeInTheDocument();
+    // Attente sur le texte : répétée sur tout le tableau de bord, une recherche par rôle est assez
+    // lente pour épuiser le délai quand toute la suite s'exécute.
+    expect(await screen.findByText('Votre session a expiré. Reconnectez-vous pour continuer.')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Connexion' })).toBeInTheDocument();
     // Une seule vérification de session : la page de connexion n'appelle aucune route protégée.
     expect(fetchMock.mock.calls.filter(([url]) => String(url) === '/api/v1/auth/me')).toHaveLength(1);
   });

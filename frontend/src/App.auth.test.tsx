@@ -13,6 +13,15 @@ function response(status: number, body: unknown): MockResponse {
   return { ok: status >= 200 && status < 300, status, json: async () => body };
 }
 
+/**
+ * Mission AUTH-02 : l'écran de connexion demande aussi si Google est proposé. Cette question est
+ * traitée à part ; tous les autres appels vont à `fetchMock`, dans l'ordre prévu par le test.
+ */
+function stubLoginFetch(fetchMock: (...args: [RequestInfo | URL, RequestInit?]) => unknown) {
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => (
+    String(input) === '/api/v1/auth/google' ? response(200, { available: false }) : fetchMock(input, init)));
+}
+
 const viewer = {
   id: 'user-viewer', email: 'viewer@example.test', displayName: 'Lecteur', role: 'viewer' as const,
 };
@@ -52,7 +61,7 @@ describe('régressions Sprint 1 — authentification et rôles', () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(response(401, { error: { message: 'Authentification requise.' } }))
       .mockResolvedValueOnce(response(401, { error: { message: 'Email ou mot de passe invalide.' } }));
-    vi.stubGlobal('fetch', fetchMock);
+    stubLoginFetch(fetchMock);
     const user = userEvent.setup();
 
     render(<App />);
@@ -68,7 +77,7 @@ describe('régressions Sprint 1 — authentification et rôles', () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(response(401, { error: { message: 'Authentification requise.' } }))
       .mockResolvedValueOnce(response(401, { error: { message: 'Email ou mot de passe invalide.' } }));
-    vi.stubGlobal('fetch', fetchMock);
+    stubLoginFetch(fetchMock);
     const user = userEvent.setup();
 
     render(<App />);
@@ -97,7 +106,7 @@ describe('régressions Sprint 1 — authentification et rôles', () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(response(401, { error: { message: 'Authentification requise.' } }))
       .mockResolvedValueOnce(response(200, { user: viewer }));
-    vi.stubGlobal('fetch', fetchMock);
+    stubLoginFetch(fetchMock);
     const user = userEvent.setup();
 
     render(<App />);

@@ -3,6 +3,13 @@ import { Collection, Db, ObjectId } from 'mongodb';
 
 export type UserRole = 'admin' | 'analyst' | 'viewer';
 
+/** Mission AUTH-02 : `subject` identifie le compte Google ; `email` ne sert qu'à l'affichage. */
+export interface GoogleLink {
+  subject: string;
+  email?: string;
+  linkedAt: Date;
+}
+
 export interface UserDocument {
   _id: ObjectId;
   emailNormalized: string;
@@ -10,6 +17,7 @@ export interface UserDocument {
   passwordHash: string;
   /** Mission AUTH-03 : renouvelé à chaque changement d'adresse ; invalide les sessions ouvertes. */
   sessionEpoch?: string;
+  googleLink?: GoogleLink;
   role: UserRole;
   active: boolean;
   createdAt: Date;
@@ -54,6 +62,8 @@ export interface UserStore {
    * Mission 24C (M24A-05) : remplace le hachage du mot de passe. Avec `expectedCurrentHash`, la
    * mise à jour n'a lieu que si le hachage n'a pas changé entre-temps (pas d'écrasement entre deux
    * changements simultanés). Renvoie false si le compte est introuvable ou le hachage différent.
+   * Mission AUTH-02 : retire aussi le compte Google lié. Un mot de passe est souvent changé après un
+   * accès suspect : une liaison faite par un tiers ne doit pas y survivre.
    */
   updatePassword?(id: string, passwordHash: string, expectedCurrentHash?: string): Promise<boolean>;
   /**
@@ -61,6 +71,11 @@ export interface UserStore {
    * L'index unique tranche entre deux demandes simultanées de la même adresse.
    */
   updateEmail?(current: UserDocument, newEmail: string): Promise<UserDocument | 'email_taken' | 'stale'>;
+  findByGoogleSubject?(subject: string): Promise<UserDocument | null>;
+  /** Refuse si le compte a changé, a déjà une liaison, ou si ce compte Google sert déjà ailleurs. */
+  linkGoogle?(current: UserDocument, link: GoogleLink): Promise<'linked' | 'taken' | 'stale'>;
+  /** Retire la liaison et invalide les sessions ; null s'il n'y en avait pas. */
+  unlinkGoogle?(id: string): Promise<UserDocument | null>;
 }
 
 export class UserRepository implements UserStore {
@@ -192,7 +207,7 @@ export class UserRepository implements UserStore {
     const filter = expectedCurrentHash === undefined
       ? { _id: new ObjectId(id) }
       : { _id: new ObjectId(id), passwordHash: expectedCurrentHash };
-    const result = await this.collection.updateOne(filter, { $set: { passwordHash, updatedAt: new Date() } });
+    const result = await this.collection.updateOne(filter, { $set: { passwordHash, updatedAt: new Date() }, $unset: { googleLink: '' } });
     return result.matchedCount === 1;
   }
 
@@ -205,9 +220,43 @@ export class UserRepository implements UserStore {
       );
       return updated ?? 'stale';
     } catch (error) {
-      if (typeof error === 'object' && error !== null && 'code' in error && error.code === 11000) return 'email_taken';
+      if (isDuplicateKey(error)) return 'email_taken';
       throw error;
     }
+  }
+
+  /** Mission AUTH-02 : créé seulement si la connexion Google est activée. */
+  async ensureGoogleIndex(): Promise<void> {
+    await this.collection.createIndex(
+      { 'googleLink.subject': 1 },
+      { unique: true, partialFilterExpression: { 'googleLink.subject': { $type: 'string' } } },
+    );
+  }
+
+  findByGoogleSubject(subject: string): Promise<UserDocument | null> {
+    return this.collection.findOne({ 'googleLink.subject': subject });
+  }
+
+  async linkGoogle(current: UserDocument, link: GoogleLink): Promise<'linked' | 'taken' | 'stale'> {
+    try {
+      const result = await this.collection.updateOne(
+        { _id: current._id, passwordHash: current.passwordHash, active: true, googleLink: { $exists: false } },
+        { $set: { googleLink: link, updatedAt: new Date() } },
+      );
+      return result.matchedCount === 1 ? 'linked' : 'stale';
+    } catch (error) {
+      if (isDuplicateKey(error)) return 'taken';
+      throw error;
+    }
+  }
+
+  async unlinkGoogle(id: string): Promise<UserDocument | null> {
+    if (!ObjectId.isValid(id)) return null;
+    return this.collection.findOneAndUpdate(
+      { _id: new ObjectId(id), googleLink: { $exists: true } },
+      { $unset: { googleLink: '' }, $set: { sessionEpoch: randomUUID(), updatedAt: new Date() } },
+      { returnDocument: 'after' },
+    );
   }
 
   /**
@@ -225,6 +274,10 @@ export class UserRepository implements UserStore {
     );
     throw new Error('LAST_ACTIVE_ADMIN');
   }
+}
+
+function isDuplicateKey(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === 11000;
 }
 
 export function normalizeEmail(email: string): string {

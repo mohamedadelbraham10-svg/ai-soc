@@ -11,6 +11,7 @@ import { createAdminRouter } from './modules/admin/admin.routes.js';
 import type { AccountMailer } from './modules/auth/account.mail.js';
 import { AccountRequestRepository, type AccountRequestStore } from './modules/auth/account.repository.js';
 import { AccountService } from './modules/auth/account.service.js';
+import { GoogleClient } from './modules/auth/google.client.js';
 import { createAuthRouter } from './modules/auth/auth.routes.js';
 import { SmtpOtpMailer, type OtpMailer } from './modules/auth/otp.mailer.js';
 import { OtpRepository, type OtpStore } from './modules/auth/otp.repository.js';
@@ -110,23 +111,33 @@ export function createApp({
   api.use(requireSameOrigin(config.frontendOrigin));
   let otp: OtpService | undefined;
   let account: AccountService | undefined;
+  let mailer: AccountMailer | undefined;
   if (config.authOtp) {
     const { hmacKey, smtp } = config.authOtp;
     const limits = otpStore ?? new OtpRepository(db);
     const smtpMailer = new SmtpOtpMailer(smtp);
+    mailer = accountMailer ?? smtpMailer;
     const clock = otpNow ? { now: otpNow } : {};
     otp = new OtpService({ users, store: limits, mailer: otpMailer ?? smtpMailer, hmacKey, ...clock });
     account = new AccountService({
       users,
       store: accountStore ?? new AccountRequestRepository(db),
       limits,
-      mailer: accountMailer ?? smtpMailer,
+      mailer,
       hmacKey,
       frontendOrigin: config.frontendOrigin,
       ...clock,
     });
   }
-  api.use('/auth', createAuthRouter({ users, isProduction: config.isProduction, loginLimit, accountLoginLimit, otp, account }));
+  // Mission AUTH-02 : Google revient sur l'origine du frontend, qui relaie /api vers ce serveur ; le
+  // cookie de session (SameSite=Lax) accompagne cette navigation.
+  const google = config.google
+    ? new GoogleClient(config.google, `${config.frontendOrigin}/api/v1/auth/google/callback`, otpNow)
+    : undefined;
+  api.use('/auth', createAuthRouter({
+    users, isProduction: config.isProduction, loginLimit, accountLoginLimit, otp, account, google, mailer,
+    frontendOrigin: config.frontendOrigin, ...(otpNow ? { now: otpNow } : {}),
+  }));
   api.use('/admin', createAdminRouter(users));
   api.use('/imports', createImportsRouter(importStore, users));
   api.use('/events', createEventsRouter(eventStore, users));

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { authOtpEnvironment, parseAuthOtpConfig, type AuthOtpConfig } from './auth-otp.js';
+import { googleEnvironment, parseGoogleConfig, type GoogleConfig } from './google.js';
 import { parseMlApiBaseUrl } from './ml-api-url.js';
 import { parseMongoUri } from './mongodb-uri.js';
 
@@ -24,6 +25,8 @@ const environmentSchema = z.object({
   AI_SOC_ML_MODEL_SHA256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   // Mission AUTH-01 : double authentification par e-mail (voir auth-otp.ts).
   ...authOtpEnvironment,
+  // Mission AUTH-02 : connexion avec Google (voir google.ts).
+  ...googleEnvironment,
 });
 
 export type AppConfig = {
@@ -45,6 +48,8 @@ export type AppConfig = {
   mlExpectedModelSha256?: string;
   /** Mission AUTH-01 : double authentification par e-mail. Absent : désactivée (hors production). */
   authOtp?: AuthOtpConfig;
+  /** Mission AUTH-02 : connexion avec Google. Absent : désactivée. */
+  google?: GoogleConfig;
 };
 
 export function readConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -100,6 +105,13 @@ export function readConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
     throw new Error(`Configuration invalide. ${error instanceof Error ? error.message : 'AI_SOC_AUTH_OTP'}`, { cause: error });
   }
 
+  let google: GoogleConfig | undefined;
+  try {
+    google = parseGoogleConfig(values, values.NODE_ENV === 'production');
+  } catch (error) {
+    throw new Error(`Configuration invalide. ${error instanceof Error ? error.message : 'AI_SOC_GOOGLE_CLIENT_ID'}`, { cause: error });
+  }
+
   return {
     nodeEnv: values.NODE_ENV,
     port: values.PORT,
@@ -114,6 +126,7 @@ export function readConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
     ...(values.AI_SOC_ML_SHARED_SECRET ? { mlSharedSecret: values.AI_SOC_ML_SHARED_SECRET } : {}),
     ...(values.AI_SOC_ML_MODEL_SHA256 ? { mlExpectedModelSha256: values.AI_SOC_ML_MODEL_SHA256 } : {}),
     ...(authOtp ? { authOtp } : {}),
+    ...(google ? { google } : {}),
   };
 }
 

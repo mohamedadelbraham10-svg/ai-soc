@@ -58,3 +58,13 @@ export function passwordResetDoneMail(): MailContent {
     contactAdmin,
   ]);
 }
+
+/** Mission AUTH-02. */
+export function googleLinkedMail(): MailContent {
+  return mail('Un compte Google a été lié à votre compte AI-SOC', [
+    'Un compte Google permet maintenant de se connecter à votre compte AI-SOC.',
+    'Vous pouvez le retirer depuis la page « Compte Google ».',
+    '',
+    contactAdmin,
+  ]);
+}

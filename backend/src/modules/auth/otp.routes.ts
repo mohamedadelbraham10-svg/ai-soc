@@ -24,14 +24,13 @@ type OtpRouterOptions = {
 const otpRateLimited = { error: { code: 'OTP_RATE_LIMITED', message: 'Trop de tentatives de vérification. Réessaie plus tard.' } };
 const restartRequired = { error: { code: 'OTP_RESTART_REQUIRED', message: 'Cette vérification n’est plus valable. Reconnecte-toi.' } };
 
-/** Mot de passe correct : crée le défi, envoie le code et répond 202. Aucune session authentifiée. */
-export async function beginOtpLogin(otp: OtpService, req: Request, res: Response, user: UserDocument): Promise<void> {
+/** Première étape réussie : crée le défi et envoie le code. null si les plafonds sont atteints. */
+export async function openOtpChallenge(otp: OtpService, req: Request, user: UserDocument) {
   const userId = user._id.toHexString();
   const result = await otp.start(user);
   if (result.outcome === 'rate_limited') {
     logSecurityEvent('auth.otp.rate_limited', { level: 'warn', ...requestContext(req), userId, reason: 'login' });
-    res.status(429).json(otpRateLimited);
-    return;
+    return null;
   }
   // Nouvel identifiant de session (contre la fixation) ; seul le défi y est enregistré.
   await regenerateSession(req);
@@ -39,8 +38,18 @@ export async function beginOtpLogin(otp: OtpService, req: Request, res: Response
   req.session.cookie.maxAge = OTP_CHALLENGE_TTL_MS;
   await saveSession(req);
   logDelivery(req, userId, result);
+  return { ...result.status, delivery: result.delivery };
+}
+
+/** Mot de passe correct : crée le défi, envoie le code et répond 202. Aucune session authentifiée. */
+export async function beginOtpLogin(otp: OtpService, req: Request, res: Response, user: UserDocument): Promise<void> {
+  const challenge = await openOtpChallenge(otp, req, user);
+  if (!challenge) {
+    res.status(429).json(otpRateLimited);
+    return;
+  }
   res.setHeader('Cache-Control', 'no-store');
-  res.status(202).json({ ...result.status, delivery: result.delivery });
+  res.status(202).json(challenge);
 }
 
 export function createOtpRouter({ otp, requireSecureLogin, loginIpLimiter, completeLogin, clearSessionCookie }: OtpRouterOptions) {

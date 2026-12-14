@@ -7,8 +7,11 @@ import { Notice } from './components/states';
 import { buttonSecondarySmall } from './components/styles';
 import { ApiError, apiRequest, isServerUnreachable, setSessionExpiredHandler } from './lib/api';
 import { AuthContext, useAuth, type OtpChallenge, type PendingOtp, type SessionUser } from './lib/auth';
+import { clearGoogleResult, googleResult } from './lib/google';
+import GoogleSignIn from './features/auth/GoogleSignIn';
 import OtpStep from './features/auth/OtpStep';
 import { ForgotPasswordPage, ResetPasswordPage } from './features/auth/PasswordResetPages';
+import GoogleAccountPage from './features/account/GoogleAccountPage';
 import ImportsPage from './features/imports/ImportsPage';
 import EventsPage from './features/events/EventsPage';
 import PredictionsPage from './features/predictions/PredictionsPage';
@@ -47,6 +50,14 @@ const otpInterruptions: Record<string, string> = {
   OTP_RATE_LIMITED: 'Trop de tentatives de vérification. Réessayez plus tard.',
 };
 
+/** Mission AUTH-02 : résultats d'une connexion avec Google (« otp » ouvre l'écran du code). */
+const googleResults: Record<string, string> = {
+  refused: 'Ce compte Google n’est lié à aucun compte actif. Connectez-vous avec votre mot de passe, puis liez-le depuis « Compte Google ».',
+  cancelled: 'Connexion avec Google annulée.',
+  limited: 'Trop de tentatives de vérification. Réessayez plus tard.',
+  error: 'La connexion avec Google n’a pas abouti. Réessayez.',
+};
+
 function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<SessionUser | null>(null);
   const [loading, setLoading] = useState(true);
@@ -54,6 +65,8 @@ function AuthProvider({ children }: { children: ReactNode }) {
   const [serverUnreachable, setServerUnreachable] = useState(false);
   const [pendingOtp, setPendingOtp] = useState<PendingOtp | null>(null);
   const [otpInterrupted, setOtpInterrupted] = useState('');
+  // Lu dès le premier rendu : l'écran de connexion retire ensuite ce résultat de l'adresse.
+  const [resumeOtp] = useState(() => hasOtpFlag() || googleResult() === 'otp');
 
   const refreshSession = useCallback(async () => {
     try {
@@ -76,10 +89,12 @@ function AuthProvider({ children }: { children: ReactNode }) {
         if (!active) return;
         setUser(null);
         setServerUnreachable(isServerUnreachable(error));
-        if (isServerUnreachable(error) || !hasOtpFlag()) return;
+        if (isServerUnreachable(error) || !resumeOtp) return;
         try {
           const challenge = await apiRequest<OtpChallenge>('/auth/login/otp');
-          if (active) setPendingOtp({ ...challenge, receivedAt: Date.now() });
+          if (!active) return;
+          setOtpFlag(true);
+          setPendingOtp({ ...challenge, receivedAt: Date.now() });
         } catch {
           // Vérification terminée ou expirée : formulaire de connexion normal.
           if (active) setOtpFlag(false);
@@ -92,7 +107,7 @@ function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [resumeOtp]);
 
   // Expiration de session : actif uniquement pendant qu'un utilisateur est connecté. La session
   // locale est fermée une seule fois ; RequireSession renvoie alors vers /login, page qui
@@ -241,6 +256,8 @@ function LoginPage() {
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [loginUnreachable, setLoginUnreachable] = useState(false);
+  const [googleMessage, setGoogleMessage] = useState(() => googleResults[googleResult()] ?? '');
+  useEffect(clearGoogleResult, []);
   const recovered = useCallback(() => {
     setLoginUnreachable(false);
     if (serverUnreachable) void refreshSession();
@@ -252,6 +269,7 @@ function LoginPage() {
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError('');
+    setGoogleMessage('');
     // Le mot de passe est de nouveau masqué dès l'envoi du formulaire.
     setPasswordVisible(false);
     setSubmitting(true);
@@ -290,6 +308,7 @@ function LoginPage() {
                 <Notice className="mt-6" tone="info">Votre session a expiré. Reconnectez-vous pour continuer.</Notice>
               )}
               {otpInterrupted && <Notice className="mt-6" tone="warning">{otpInterrupted}</Notice>}
+              {googleMessage && <Notice className="mt-6" tone="warning">{googleMessage}</Notice>}
               {(serverUnreachable || loginUnreachable) && <ServerUnreachableBanner key={String(loginUnreachable)} onRecovered={recovered} />}
 
               <form className="mt-8 space-y-5" onSubmit={handleSubmit}>
@@ -343,6 +362,7 @@ function LoginPage() {
                   {submitting ? 'Connexion…' : 'Se connecter'}
                 </button>
               </form>
+              <GoogleSignIn />
               <p className="mt-5 text-center">
                 <Link className="rounded text-sm font-medium text-cyan-300 outline-none transition hover:text-cyan-100 focus-visible:ring-2 focus-visible:ring-cyan-400" to="/forgot-password">
                   Mot de passe oublié ?
@@ -389,6 +409,7 @@ function AppRoutes() {
           <Route path="/alerts/:alertId" element={<AlertsPage />} />
           <Route path="/alerts" element={<AlertsPage />} />
           <Route path="/account/email" element={<ChangeEmailPage />} />
+          <Route path="/account/google" element={<GoogleAccountPage />} />
           <Route path="/account/password" element={<ChangePasswordPage />} />
           <Route element={<RequireAdmin />}>
             <Route path="/admin" element={<AdminPage />} />

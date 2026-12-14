@@ -1,4 +1,5 @@
 import 'express-session';
+import type { GoogleFlow } from '../modules/auth/google.routes.js';
 
 declare module 'express-session' {
   interface SessionData {
@@ -11,5 +12,7 @@ declare module 'express-session' {
     secondFactorAt?: number;
     /** Mission AUTH-01 : connexion en attente du code. Cette session n'est PAS authentifiée. */
     pendingChallengeId?: string;
+    /** Mission AUTH-02 : départ vers Google en attente de retour. N'authentifie pas. */
+    googleFlow?: GoogleFlow;
   }
 }

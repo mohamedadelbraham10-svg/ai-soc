@@ -8,6 +8,7 @@ import {
   CloseIcon,
   DashboardIcon,
   KeyIcon,
+  LinkIcon,
   MailIcon,
   LogoutIcon,
   MenuIcon,
@@ -59,6 +60,7 @@ const pageTitles: Array<[prefix: string, title: string]> = [
   ['/admin', 'Utilisateurs'],
   ['/account/password', 'Mot de passe'],
   ['/account/email', 'Adresse e-mail'],
+  ['/account/google', 'Compte Google'],
 ];
 
 function titleFor(pathname: string): string {
@@ -190,6 +192,10 @@ export default function AppLayout() {
             <NavLink className={navLinkClass} to="/account/email">
               <MailIcon className="h-5 w-5 shrink-0" />
               Adresse e-mail
+            </NavLink>
+            <NavLink className={navLinkClass} to="/account/google">
+              <LinkIcon className="h-5 w-5 shrink-0" />
+              Compte Google
             </NavLink>
             <NavLink className={navLinkClass} to="/account/password">
               <KeyIcon className="h-5 w-5 shrink-0" />
