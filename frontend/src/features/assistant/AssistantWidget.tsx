@@ -123,9 +123,6 @@ export default function AssistantWidget() {
           </header>
 
           <div aria-live="polite" className="flex-1 space-y-3 overflow-y-auto px-4 py-4" ref={listRef}>
-            <p className="rounded-lg border border-amber-500/25 bg-amber-500/[0.07] px-3 py-2 text-xs leading-relaxed text-amber-200/90">
-              Vos messages sont envoyés à Google Gemini. N’y écrivez ni mot de passe ni donnée personnelle. Les réponses peuvent être inexactes : vérifiez-les.
-            </p>
             {messages.length === 0 && (
               <div className="space-y-2">
                 <p className="text-sm text-slate-400">Posez une question sur la sécurité, une alerte ou l’utilisation d’AI-SOC.</p>

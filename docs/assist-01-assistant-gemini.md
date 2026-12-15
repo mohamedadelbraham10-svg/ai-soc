@@ -26,8 +26,9 @@ message qui cite la variable, jamais sa valeur.
 | Des consignes fixes décrivant AI-SOC et les limites du modèle | Les adresses IP |
 | **Seulement si l'utilisateur coche « Joindre l'alerte ouverte »** sur la fiche d'une alerte : titre, priorité, statut, score, seuil, dates, protocole, ports, octets, paquets, durée | Commentaires, historique, noms, adresses e-mail, autres alertes, autres données de la base |
 
-La case se décoche en quittant la fiche de l'alerte. Le panneau rappelle que les messages partent
-chez Google. **Offre gratuite de Gemini : Google peut utiliser les messages pour améliorer ses
+La case se décoche en quittant la fiche de l'alerte. Le panneau indique seulement « Propulsé par
+Gemini (Google) » : l'avertissement détaillé a été retiré à la demande du propriétaire du projet.
+**Offre gratuite de Gemini : Google peut utiliser les messages pour améliorer ses
 produits** ; ne pas y écrire de données personnelles.
 
 ### Fiche de connaissances (ASSIST-02)

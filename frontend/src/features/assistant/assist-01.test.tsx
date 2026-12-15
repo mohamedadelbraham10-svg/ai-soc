@@ -54,7 +54,7 @@ describe('ASSIST-01 — assistant IA', () => {
     const user = open('/');
     await user.click(await screen.findByRole('button', { name: 'Ouvrir l’assistant IA' }));
     const dialog = screen.getByRole('dialog', { name: 'Assistant IA' });
-    expect(dialog).toHaveTextContent('Vos messages sont envoyés à Google Gemini');
+    expect(dialog).toHaveTextContent('Propulsé par Gemini (Google)');
     await user.type(screen.getByLabelText('Votre message'), 'Que veut dire ce score ?{Enter}');
     expect(await screen.findByText('Un signal d’anomalie n’est pas une attaque confirmée.')).toBeInTheDocument();
     expect(chatBodies(fetchMock)).toEqual([{ messages: [{ role: 'user', text: 'Que veut dire ce score ?' }] }]);
