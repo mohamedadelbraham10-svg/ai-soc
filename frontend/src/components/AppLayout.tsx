@@ -16,6 +16,7 @@ import {
   UploadIcon,
   UsersIcon,
 } from './icons';
+import AssistantWidget from '../features/assistant/AssistantWidget';
 import ServiceStatus from './ServiceStatus';
 import { BrandMark } from './ui';
 
@@ -231,6 +232,8 @@ export default function AppLayout() {
           </div>
         </main>
       </div>
+      {/* Mission ASSIST-01 : assistant IA, masqué si le serveur n'a pas de clé Gemini. */}
+      <AssistantWidget />
     </div>
   );
 }

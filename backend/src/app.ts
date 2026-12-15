@@ -34,6 +34,8 @@ import { createDashboardRouter } from './modules/dashboard/dashboard.routes.js';
 import type { DashboardSummaryStore } from './modules/dashboard/dashboard.types.js';
 import { AlertsRepository } from './modules/alerts/alerts.repository.js';
 import { createAlertsRouter } from './modules/alerts/alerts.routes.js';
+import { createAssistantRouter } from './modules/assistant/assistant.routes.js';
+import { GeminiClient, type AssistantModelClient } from './modules/assistant/gemini.client.js';
 import type { AlertsStore } from './modules/alerts/alerts.types.js';
 import { errorHandler, notFoundHandler } from './shared/http.js';
 
@@ -62,6 +64,8 @@ export type AppDependencies = {
   /** Mission AUTH-03 : mêmes conditions. */
   accountStore?: AccountRequestStore;
   accountMailer?: AccountMailer;
+  /** Mission ASSIST-01 : client de l'assistant (tests) ; sinon créé depuis config.gemini. */
+  assistantClient?: AssistantModelClient;
 };
 
 export function createApp({
@@ -86,6 +90,7 @@ export function createApp({
   otpNow,
   accountStore,
   accountMailer,
+  assistantClient,
 }: AppDependencies): Express {
   const app = express();
 
@@ -156,6 +161,8 @@ export function createApp({
   api.use('/predictions', createPredictionsRouter(predictionStore, users));
   api.use('/dashboard', createDashboardRouter(dashboardStore, users));
   api.use('/alerts', createAlertsRouter(alertStore, users, eventStore, predictionStore));
+  const assistant = assistantClient ?? (config.gemini ? new GeminiClient(config.gemini) : undefined);
+  api.use('/assistant', createAssistantRouter({ users, alerts: alertStore, events: eventStore, ...(assistant ? { client: assistant } : {}) }));
 
   if (config.nodeEnv !== 'production') {
     api.get('/test/protected', requireAuthentication(users), (_req, res) => {

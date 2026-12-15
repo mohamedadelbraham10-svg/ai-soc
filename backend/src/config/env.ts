@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { authOtpEnvironment, parseAuthOtpConfig, type AuthOtpConfig } from './auth-otp.js';
+import { geminiEnvironment, parseGeminiConfig, type GeminiConfig } from './gemini.js';
 import { googleEnvironment, parseGoogleConfig, type GoogleConfig } from './google.js';
 import { parseMlApiBaseUrl } from './ml-api-url.js';
 import { parseMongoUri } from './mongodb-uri.js';
@@ -27,6 +28,8 @@ const environmentSchema = z.object({
   ...authOtpEnvironment,
   // Mission AUTH-02 : connexion avec Google (voir google.ts).
   ...googleEnvironment,
+  // Mission ASSIST-01 : assistant conversationnel Gemini (voir gemini.ts).
+  ...geminiEnvironment,
 });
 
 export type AppConfig = {
@@ -50,6 +53,8 @@ export type AppConfig = {
   authOtp?: AuthOtpConfig;
   /** Mission AUTH-02 : connexion avec Google. Absent : désactivée. */
   google?: GoogleConfig;
+  /** Mission ASSIST-01 : assistant Gemini. Absent : désactivé. */
+  gemini?: GeminiConfig;
 };
 
 export function readConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -112,6 +117,13 @@ export function readConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
     throw new Error(`Configuration invalide. ${error instanceof Error ? error.message : 'AI_SOC_GOOGLE_CLIENT_ID'}`, { cause: error });
   }
 
+  let gemini: GeminiConfig | undefined;
+  try {
+    gemini = parseGeminiConfig(values);
+  } catch (error) {
+    throw new Error(`Configuration invalide. ${error instanceof Error ? error.message : 'AI_SOC_GEMINI_API_KEY'}`, { cause: error });
+  }
+
   return {
     nodeEnv: values.NODE_ENV,
     port: values.PORT,
@@ -127,6 +139,7 @@ export function readConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
     ...(values.AI_SOC_ML_MODEL_SHA256 ? { mlExpectedModelSha256: values.AI_SOC_ML_MODEL_SHA256 } : {}),
     ...(authOtp ? { authOtp } : {}),
     ...(google ? { google } : {}),
+    ...(gemini ? { gemini } : {}),
   };
 }
 

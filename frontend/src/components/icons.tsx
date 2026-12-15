@@ -13,6 +13,7 @@ import {
   ShieldOff,
   ArrowLeft,
   ArrowRight,
+  Bot,
   BrainCircuit,
   CircleCheck,
   Clock,
@@ -36,6 +37,7 @@ import {
   Trash2,
   Sparkles,
   TriangleAlert,
+  Send,
   Upload,
   Users,
   X,
@@ -91,6 +93,8 @@ export function ServerOffIcon(props: IconProps) { return <Glyph icon={ServerOff}
 export function AreaChartIcon(props: IconProps) { return <Glyph icon={ChartArea} {...props} />; }
 export function BarChartIcon(props: IconProps) { return <Glyph icon={ChartNoAxesColumn} {...props} />; }
 export function PieChartIcon(props: IconProps) { return <Glyph icon={ChartPie} {...props} />; }
+export function BotIcon(props: IconProps) { return <Glyph icon={Bot} {...props} />; }
+export function SendIcon(props: IconProps) { return <Glyph icon={Send} {...props} />; }
 
 /** Logo « G » officiel, en couleurs, exigé par Google sur un bouton de connexion. */
 export function GoogleIcon({ className }: { className?: string }) {

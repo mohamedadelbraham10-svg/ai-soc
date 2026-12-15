@@ -65,7 +65,10 @@ export type SecurityEventName =
   | 'alerts.commented'
   | 'alerts.reopened'
   | 'alerts.modification_refused'
-  | 'predictions.deleted';
+  | 'predictions.deleted'
+  | 'assistant.chat'
+  | 'assistant.failure'
+  | 'assistant.rate_limited';
 
 export type SecurityLogFields = {
   level: SecurityLogLevel;
