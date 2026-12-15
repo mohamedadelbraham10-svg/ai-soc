@@ -28,6 +28,24 @@ describe('AUTH-04 — écran de connexion', () => {
   });
 });
 
+describe('Page Utilisateurs — mot de passe de l’administrateur connecté', () => {
+  it('sa propre ligne mène à « Changer mon mot de passe », sans réinitialisation', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input) === '/api/v1/auth/me') return response(200, { user: admin });
+      if (String(input) === '/api/v1/admin/users') return response(200, { users: [admin] });
+      return response(404, {});
+    }));
+    window.history.replaceState({}, '', '/admin');
+    render(<App />);
+    const user = userEvent.setup();
+    const row = (await screen.findByText('admin@example.test')).closest('tr')!;
+    expect(within(row).queryByRole('button', { name: 'Réinitialiser le mot de passe' })).not.toBeInTheDocument();
+    await user.click(within(row).getByRole('link', { name: 'Changer mon mot de passe' }));
+    expect(await screen.findByLabelText('Mot de passe actuel')).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/account/password');
+  });
+});
+
 describe('AUTH-04 — administration', () => {
   it.each([
     ['Accepter', true, 'Inscription de nouvelle acceptée.', 'Actif'],

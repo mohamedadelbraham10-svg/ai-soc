@@ -15,6 +15,7 @@ import {
   YAxis,
 } from 'recharts';
 import { ApiError } from '../../lib/api';
+import ActivityChart from './ActivityChart';
 import { fetchDashboardSummary, type DashboardSummaryData } from './dashboardApi';
 import { AlertPriorityBadge, AlertStatusBadge, PredictionResultBadge } from '../../components/badges';
 import { panelClass, tableClass, tableHeadRowClass, thClass, tableRowClass } from '../../components/styles';
@@ -69,12 +70,6 @@ function validSummary(data: DashboardSummaryData): boolean {
     && data.alerts?.available === true
     && Object.values(data.alerts.counts).every((value) => Number.isSafeInteger(value) && value >= 0)
     && Array.isArray(data.alerts.recent);
-}
-
-/** Jour « AAAA-MM-JJ » (UTC) affiché « JJ/MM ». */
-function formatDay(value: string): string {
-  const [, month, day] = value.split('-');
-  return day && month ? `${day}/${month}` : value;
 }
 
 function formatEndpoint(endpoint?: { ip?: string; port?: number }): string {
@@ -323,8 +318,6 @@ export default function DashboardSummary() {
   const trend = summary?.anomalyTrend.map((day) => ({ ...day, total: day.anomalies + day.normalPredictions })) ?? [];
   const alertTotal = summary ? summary.alerts.counts.open + summary.alerts.counts.investigating + summary.alerts.counts.resolved : 0;
   const hasTrend = trend.some((day) => day.total > 0);
-  const normalGradient = `${gradientBase}-normal`;
-  const anomalyGradient = `${gradientBase}-anomaly`;
   const protocolGradient = `${gradientBase}-protocol`;
 
   return (
@@ -377,36 +370,10 @@ export default function DashboardSummary() {
             >
               {!hasTrend ? (
                 <EmptyState className="mt-4 h-[18.5rem]" icon={AreaChartIcon} title="Aucune analyse sur les 14 derniers jours">
-                  La courbe apparaîtra dès que des flux importés auront été analysés depuis la page Événements.
+                  Le graphique apparaîtra dès que des flux importés auront été analysés depuis la page Événements.
                 </EmptyState>
               ) : (<>
-              <div className="mt-3 flex flex-wrap gap-4 text-xs text-slate-300">
-                <span className="flex items-center gap-2"><Swatch color={colors.normal} />Normales</span>
-                <span className="flex items-center gap-2"><Swatch color={colors.anomaly} />Signaux d’anomalie</span>
-              </div>
-              <div className="mt-3 h-64">
-                <ResponsiveContainer height="100%" width="100%">
-                  <AreaChart data={trend} margin={{ top: 8, right: 8, bottom: 0, left: -18 }}>
-                    <defs>
-                      <linearGradient id={normalGradient} x1="0" x2="0" y1="0" y2="1">
-                        <stop offset="0%" stopColor={colors.normal} stopOpacity={0.35} />
-                        <stop offset="100%" stopColor={colors.normal} stopOpacity={0} />
-                      </linearGradient>
-                      <linearGradient id={anomalyGradient} x1="0" x2="0" y1="0" y2="1">
-                        <stop offset="0%" stopColor={colors.anomaly} stopOpacity={0.4} />
-                        <stop offset="100%" stopColor={colors.anomaly} stopOpacity={0} />
-                      </linearGradient>
-                    </defs>
-                    <CartesianGrid stroke={colors.grid} strokeDasharray="3 3" vertical={false} />
-                    <XAxis axisLine={false} dataKey="date" tick={axisTick} tickFormatter={formatDay} tickLine={false} />
-                    <YAxis allowDecimals={false} axisLine={false} tick={axisTick} tickFormatter={formatCount} tickLine={false} />
-                    <Tooltip content={<ChartTooltip labelFormatter={formatDay} />} cursor={{ stroke: '#475569', strokeDasharray: '4 4' }} />
-                    {/* Pointillés sur les signaux : deux valeurs égales se superposent, la courbe bleue reste visible. */}
-                    <Area activeDot={{ r: 4, strokeWidth: 2, stroke: colors.surface }} dataKey="normalPredictions" fill={`url(#${normalGradient})`} name="Normales" stroke={colors.normal} strokeWidth={2} type="monotone" />
-                    <Area activeDot={{ r: 4, strokeWidth: 2, stroke: colors.surface }} dataKey="anomalies" fill={`url(#${anomalyGradient})`} name="Signaux d’anomalie" stroke={colors.anomaly} strokeDasharray="6 4" strokeWidth={2} type="monotone" />
-                  </AreaChart>
-                </ResponsiveContainer>
-              </div>
+              <ActivityChart colors={colors} data={trend} />
               </>)}
             </Panel>
 

@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { PageHeader } from '../../components/ui';
 import { ApiError } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
@@ -251,6 +252,18 @@ export default function AdminPage() {
                             <CloseIcon className={actionIconClass} />
                             Refuser
                           </button>
+                        )}
+                        {/* Son propre mot de passe se change avec l'actuel, depuis « Mon compte ». */}
+                        {user.id === currentUser?.id && (
+                          <Link
+                            aria-label="Changer mon mot de passe"
+                            className={`${buttonSecondarySmall} h-8`}
+                            title="Changer mon mot de passe"
+                            to="/account/password"
+                          >
+                            <KeyIcon className={actionIconClass} />
+                            Mot de passe
+                          </Link>
                         )}
                         {user.id !== currentUser?.id && !user.pendingApproval && (
                           <button

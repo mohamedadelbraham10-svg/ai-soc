@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import DashboardSummary from './DashboardSummary';
@@ -50,7 +50,9 @@ describe('synthèse du dashboard', () => {
     expect(await screen.findByText('12')).toBeInTheDocument();
     expect(screen.getByText('4')).toBeInTheDocument();
     expect(screen.getByText('5 analyses enregistrées')).toBeInTheDocument();
-    expect(screen.getByText('2')).toBeInTheDocument();
+    // Le résumé du graphique répète ce total : la vérification porte sur la rangée d'indicateurs.
+    expect(within(document.querySelector('dl')!).getByText('2')).toBeInTheDocument();
+    expect(screen.getByText('Pic journalier')).toBeInTheDocument();
     expect(screen.getByText(/3 normales/)).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Activité des 14 derniers jours' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Flux par protocole' })).toBeInTheDocument();
