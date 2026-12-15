@@ -26,6 +26,11 @@ export const changePasswordSchema = z
 
 export type ChangePasswordInput = z.infer<typeof changePasswordSchema>;
 
+/** Mission AUTH-06 : premier mot de passe d'un compte créé avec Google. */
+export const firstPasswordSchema = z.object({ newPassword: newPasswordSchema }).strict();
+
+export type FirstPasswordInput = z.infer<typeof firstPasswordSchema>;
+
 /** Mission AUTH-03 : changement d'adresse e-mail et mot de passe oublié. */
 export const emailChangeSchema = z
   .object({ currentPassword: z.string().min(1).max(128), newEmail: z.email().max(254) })

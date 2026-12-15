@@ -144,6 +144,11 @@ export function createGoogleRouter(options: GoogleRouterOptions) {
   router.delete('/link', authenticated, async (req, res, next) => {
     try {
       const userId = res.locals.currentUser!.id;
+      // Mission AUTH-06 : sans mot de passe connu, le retrait fermerait l'accès au compte.
+      if ((await users.findById(userId))?.passwordless) {
+        sendError(res, 409, 'PASSWORD_REQUIRED', 'Choisis d’abord un mot de passe : sans lui, tu ne pourrais plus te connecter.');
+        return;
+      }
       const updated = await users.unlinkGoogle?.(userId);
       if (updated) {
         await renewSession(req, updated);

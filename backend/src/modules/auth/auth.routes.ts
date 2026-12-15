@@ -9,7 +9,10 @@ import { validateBody } from '../../shared/http.js';
 import { logSecurityEvent, requestContext } from '../../shared/security-log.js';
 import { createAccountRouter } from './account.routes.js';
 import type { AccountService } from './account.service.js';
-import { changePasswordSchema, loginSchema, signupSchema, type ChangePasswordInput, type LoginInput, type SignupInput } from './auth.schemas.js';
+import {
+  changePasswordSchema, firstPasswordSchema, loginSchema, signupSchema,
+  type ChangePasswordInput, type FirstPasswordInput, type LoginInput, type SignupInput,
+} from './auth.schemas.js';
 import type { AccountMailer } from './account.mail.js';
 import type { GoogleClient } from './google.client.js';
 import { createGoogleRouter } from './google.routes.js';
@@ -45,6 +48,8 @@ export const DEFAULT_PASSWORD_CHANGE_FAILURES = 5;
 /** Mission AUTH-05 : demandes d'inscription acceptées par adresse IP et par heure. */
 export const SIGNUPS_PER_IP = 5;
 export const SIGNUP_WINDOW_MS = 60 * 60 * 1000;
+/** Mission AUTH-06 : délai après la connexion pendant lequel un premier mot de passe peut être choisi. */
+export const FIRST_PASSWORD_WINDOW_MS = 10 * 60 * 1000;
 
 const cookieName = 'ai-soc.sid';
 const loginRateLimitedMessage = {
@@ -353,6 +358,37 @@ export function createAuthRouter({
       }
     },
   );
+
+  /**
+   * Mission AUTH-06 : un compte créé avec Google n'a pas de mot de passe connu. Son titulaire en
+   * choisit un sans « mot de passe actuel », mais seulement dans les minutes qui suivent sa
+   * connexion : une session ancienne ou volée ne suffit pas. La liaison Google est conservée et les
+   * autres sessions sont fermées.
+   */
+  router.post('/password/first', requireAuthentication(users), validateBody(firstPasswordSchema), async (req, res, next) => {
+    try {
+      const userId = res.locals.currentUser!.id;
+      const user = await users.findById(userId);
+      if (!user || !user.passwordless || !users.setFirstPassword) {
+        res.status(409).json({ error: { code: 'PASSWORD_ALREADY_SET', message: 'Ce compte a déjà un mot de passe. Utilise le changement de mot de passe.' } });
+        return;
+      }
+      if (Date.now() - (req.session.authenticatedAt ?? 0) > FIRST_PASSWORD_WINDOW_MS) {
+        res.status(403).json({ error: { code: 'RECENT_LOGIN_REQUIRED', message: 'Par sécurité, reconnecte-toi avec Google puis recommence.' } });
+        return;
+      }
+      const updated = await users.setFirstPassword(userId, await hashPassword((req.body as FirstPasswordInput).newPassword));
+      if (!updated) {
+        res.status(409).json({ error: { code: 'PASSWORD_ALREADY_SET', message: 'Ce compte a déjà un mot de passe. Utilise le changement de mot de passe.' } });
+        return;
+      }
+      await openAuthenticatedSession(req, updated, req.session.secondFactorAt);
+      logSecurityEvent('auth.password.first_set', { level: 'info', ...requestContext(req), userId });
+      res.status(204).end();
+    } catch (error) {
+      next(error);
+    }
+  });
 
   // La double authentification déjà validée reste acquise, comme pour un changement de mot de passe.
   const renewSession = (req: Request, user: UserDocument) => openAuthenticatedSession(req, user, req.session.secondFactorAt);

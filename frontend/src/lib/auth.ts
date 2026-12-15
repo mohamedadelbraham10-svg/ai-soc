@@ -8,6 +8,8 @@ export type SessionUser = {
   email: string;
   displayName: string;
   role: 'admin' | 'analyst' | 'viewer';
+  /** Mission AUTH-06 : compte créé avec Google, sans mot de passe connu. */
+  passwordless?: true;
 };
 
 /** Mission AUTH-01 : réponse du serveur quand un code envoyé par e-mail est attendu. */

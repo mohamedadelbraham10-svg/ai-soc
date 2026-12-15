@@ -2,7 +2,9 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { ErrorState, LoadingState, Notice, type NoticeTone } from '../../components/states';
 import { buttonPrimary, buttonSecondary, inputClass, labelClass } from '../../components/styles';
 import { PageHeader } from '../../components/ui';
+import { Link as RouterLink } from 'react-router-dom';
 import { ApiError, apiRequest } from '../../lib/api';
+import { useAuth } from '../../lib/auth';
 import { clearGoogleResult, googleResult, goTo } from '../../lib/google';
 
 // Mission AUTH-02 : liaison et retrait du compte Google de l'utilisateur connecté.
@@ -21,12 +23,14 @@ function messageFor(error: unknown): string {
   if (!(error instanceof ApiError)) return 'Opération impossible. Réessayez.';
   switch (error.code) {
     case 'PASSWORD_RATE_LIMITED': return 'Trop de tentatives. Réessayez plus tard.';
+    case 'PASSWORD_REQUIRED': return 'Choisissez d’abord un mot de passe : sans lui, vous ne pourriez plus vous connecter.';
     case 'GOOGLE_ALREADY_LINKED': return 'Un compte Google est déjà lié. Retirez-le d’abord.';
     default: return error.message;
   }
 }
 
 export default function GoogleAccountPage() {
+  const passwordless = useAuth().user?.passwordless === true;
   const [link, setLink] = useState<Link | null>(null);
   const [loadError, setLoadError] = useState('');
   const [attempt, setAttempt] = useState(0);
@@ -91,13 +95,23 @@ export default function GoogleAccountPage() {
           <p className="text-sm leading-6 text-slate-300">
             Compte lié{link.email && <> : <span className="break-all font-medium text-white">{link.email}</span></>}.
           </p>
-          <p className="text-sm leading-6 text-slate-400">
-            Le retrait ferme vos autres sessions. Changer de mot de passe retire aussi ce compte Google.
-            Si vous vous êtes inscrit avec Google, vous n’avez pas de mot de passe : après le retrait, un administrateur devra vous en donner un.
-          </p>
-          <button className={buttonSecondary} disabled={busy} onClick={() => void remove()} type="button">
-            {busy ? 'Retrait…' : 'Retirer ce compte Google'}
-          </button>
+          {passwordless ? (
+            <>
+              <Notice tone="warning">
+                Votre compte a été créé avec Google et n’a pas encore de mot de passe. Si ce compte Google est retiré ou supprimé, vous ne pourrez plus vous connecter.
+              </Notice>
+              <RouterLink className={buttonPrimary} to="/account/password">Choisir un mot de passe</RouterLink>
+            </>
+          ) : (
+            <>
+              <p className="text-sm leading-6 text-slate-400">
+                Le retrait ferme vos autres sessions. Changer de mot de passe retire aussi ce compte Google.
+              </p>
+              <button className={buttonSecondary} disabled={busy} onClick={() => void remove()} type="button">
+                {busy ? 'Retrait…' : 'Retirer ce compte Google'}
+              </button>
+            </>
+          )}
         </section>
       )}
 

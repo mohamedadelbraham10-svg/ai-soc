@@ -20,6 +20,8 @@ export interface UserDocument {
   googleLink?: GoogleLink;
   /** Mission AUTH-04 : inscription Google en attente d'une décision d'un administrateur. */
   pendingApproval?: true;
+  /** Mission AUTH-06 : compte créé avec Google, dont le mot de passe aléatoire n'est connu de personne. */
+  passwordless?: true;
   role: UserRole;
   active: boolean;
   createdAt: Date;
@@ -37,6 +39,7 @@ export interface PublicUser {
   updatedAt: string;
   lastLoginAt?: string;
   pendingApproval?: true;
+  passwordless?: true;
 }
 
 export interface UserStore {
@@ -84,6 +87,11 @@ export interface UserStore {
    * compte Google sert déjà. « full » : trop de demandes attendent une décision.
    */
   createGoogleSignup?(input: { email: string; passwordHash: string; subject: string; at: Date }): Promise<UserDocument | 'taken' | 'full'>;
+  /**
+   * Mission AUTH-06 : premier mot de passe d'un compte créé avec Google. La liaison Google est
+   * conservée. Null si le compte a déjà un mot de passe ou n'est plus actif.
+   */
+  setFirstPassword?(id: string, passwordHash: string): Promise<UserDocument | null>;
   /** Mission AUTH-05 : même demande, avec le nom et le mot de passe choisis par le visiteur. */
   createPasswordSignup?(input: { email: string; displayName: string; passwordHash: string; at: Date }): Promise<UserDocument | 'taken' | 'full'>;
 }
@@ -163,6 +171,7 @@ export class UserRepository implements UserStore {
         updatedAt: 1,
         lastLoginAt: 1,
         pendingApproval: 1,
+        passwordless: 1,
       })
       .toArray() as UserDocument[];
     return users.map(toPublicUserDetails);
@@ -222,7 +231,7 @@ export class UserRepository implements UserStore {
     const filter = expectedCurrentHash === undefined
       ? { _id: new ObjectId(id) }
       : { _id: new ObjectId(id), passwordHash: expectedCurrentHash };
-    const result = await this.collection.updateOne(filter, { $set: { passwordHash, updatedAt: new Date() }, $unset: { googleLink: '' } });
+    const result = await this.collection.updateOne(filter, { $set: { passwordHash, updatedAt: new Date() }, $unset: { googleLink: '', passwordless: '' } });
     return result.matchedCount === 1;
   }
 
@@ -266,8 +275,17 @@ export class UserRepository implements UserStore {
   }): Promise<UserDocument | 'taken' | 'full'> {
     const emailNormalized = normalizeEmail(email);
     return this.insertSignup({
-      emailNormalized, displayName: emailNormalized.split('@')[0]!.slice(0, 100), passwordHash, googleLink: { subject, email, linkedAt: at },
+      emailNormalized, displayName: emailNormalized.split('@')[0]!.slice(0, 100), passwordHash, googleLink: { subject, email, linkedAt: at }, passwordless: true,
     }, at);
+  }
+
+  async setFirstPassword(id: string, passwordHash: string): Promise<UserDocument | null> {
+    if (!ObjectId.isValid(id)) return null;
+    return this.collection.findOneAndUpdate(
+      { _id: new ObjectId(id), passwordless: true, active: true },
+      { $set: { passwordHash, updatedAt: new Date() }, $unset: { passwordless: '' } },
+      { returnDocument: 'after' },
+    );
   }
 
   createPasswordSignup({ email, displayName, passwordHash, at }: {
@@ -278,7 +296,7 @@ export class UserRepository implements UserStore {
 
   /** Demande d'inscription : compte inactif, en consultation seule, jusqu'à la décision d'un administrateur. */
   private async insertSignup(
-    fields: Pick<UserDocument, 'emailNormalized' | 'displayName' | 'passwordHash'> & { googleLink?: GoogleLink },
+    fields: Pick<UserDocument, 'emailNormalized' | 'displayName' | 'passwordHash'> & { googleLink?: GoogleLink; passwordless?: true },
     at: Date,
   ): Promise<UserDocument | 'taken' | 'full'> {
     if (await this.collection.countDocuments({ pendingApproval: true }) >= MAX_PENDING_SIGNUPS) return 'full';
@@ -358,6 +376,7 @@ function toPublicUserDetails(user: UserDocument): PublicUser {
     updatedAt: user.updatedAt.toISOString(),
     ...(user.lastLoginAt ? { lastLoginAt: user.lastLoginAt.toISOString() } : {}),
     ...(user.pendingApproval ? { pendingApproval: true } : {}),
+    ...(user.passwordless ? { passwordless: true } : {}),
   };
 }
 

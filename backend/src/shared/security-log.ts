@@ -47,6 +47,7 @@ export type SecurityEventName =
   | 'auth.session.expired'
   | 'auth.session.revoked'
   | 'auth.password.changed'
+  | 'auth.password.first_set'
   | 'auth.password.change_failed'
   | 'auth.password.rate_limited'
   | 'admin.user.created'

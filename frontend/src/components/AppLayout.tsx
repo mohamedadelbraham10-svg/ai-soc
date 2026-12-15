@@ -217,6 +217,13 @@ export default function AppLayout() {
         {logoutError && (
           <p className="border-b border-amber-500/30 bg-amber-500/10 px-6 py-3 text-sm text-amber-200" role="alert">{logoutError}</p>
         )}
+        {/* Mission AUTH-06 : sans mot de passe, la perte du compte Google fermerait l'accès. */}
+        {user?.passwordless && location.pathname !== '/account/password' && (
+          <p className="border-b border-amber-500/30 bg-amber-500/10 px-6 py-3 text-sm text-amber-200">
+            Votre compte n’a pas encore de mot de passe : sans Google, vous ne pourriez plus vous connecter.{' '}
+            <NavLink className="font-semibold underline underline-offset-2 hover:text-amber-100" to="/account/password">Choisir un mot de passe</NavLink>
+          </p>
+        )}
         <main className="px-4 py-8 sm:px-6 lg:px-10" id="contenu" tabIndex={-1}>
           {/* Animation d'entrée à chaque changement de rubrique. */}
           <div className="animate-rise" key={location.pathname.split('/')[1] ?? ''}>

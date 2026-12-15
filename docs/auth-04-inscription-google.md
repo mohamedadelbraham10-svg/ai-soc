@@ -61,8 +61,18 @@ maintenant le message « attend la validation » : c'est le changement demandé.
    peuvent s'inscrire.
 3. **Pas d'alerte automatique.** Ni l'administrateur ni le demandeur ne reçoivent d'e-mail :
    l'administrateur consulte la page « Administration ».
-4. **Compte sans mot de passe.** Après le retrait de son compte Google, l'utilisateur a besoin d'un mot
-   de passe défini par un administrateur. Les pages qui demandent le mot de passe actuel ne lui sont pas
-   utilisables avant.
+4. **Compte sans mot de passe** (corrigé par AUTH-06, 15 décembre 2026). Un compte créé avec Google
+   reçoit un mot de passe aléatoire que personne ne connaît. Tant que son titulaire n'en a pas choisi
+   un :
+   - un bandeau le lui rappelle sur toutes les pages ;
+   - la page « Mot de passe » lui permet d'en choisir un sans « mot de passe actuel », dans les
+     10 minutes qui suivent sa connexion (`POST /api/v1/auth/password/first`). Sa liaison Google est
+     conservée et ses autres sessions sont fermées ;
+   - le retrait de son compte Google est refusé (`PASSWORD_REQUIRED`).
+
+   Si le compte Google est supprimé chez Google avant ce choix, un administrateur donne un mot de
+   passe avec le bouton « Mot de passe » de la page « Utilisateurs ». C'est aussi la seule solution pour
+   les comptes créés avec Google avant cette correction : ils ne portent pas encore l'indicateur
+   `passwordless`, et aucune donnée existante n'a été modifiée.
 5. **Pas de suppression.** Une demande refusée reste visible comme compte désactivé. L'administrateur
    peut l'activer plus tard.
