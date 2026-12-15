@@ -14,8 +14,8 @@ change aucun rôle et ne remplace pas la double authentification.
 
 1. **Liaison.** Connecté à AI-SOC, l'utilisateur ouvre « Compte Google », confirme son mot de passe
    et choisit son compte chez Google. Il en est prévenu par e-mail si la messagerie est configurée.
-2. **Connexion.** « Continuer avec Google » sur l'écran de connexion. Si la double
-   authentification est active, le code par e-mail est ensuite demandé.
+2. **Connexion.** « Continuer avec Google » sur l'écran de connexion. Depuis
+   [AUTH-07](auth-07-code-par-email-reel.md), aucun code par e-mail n'est demandé après Google.
 3. **Retrait.** Depuis la même page ; les autres sessions sont fermées.
 
 La liaison utilise l'identifiant stable du compte Google (`sub`). L'adresse Gmail ne sert qu'à

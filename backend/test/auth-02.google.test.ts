@@ -138,16 +138,21 @@ describe('AUTH-02 — connexion', () => {
     expect(events('auth.login.success').at(-1)).toMatchObject({ scope: 'google', role });
   });
 
-  it('2FA active : le code par e-mail reste exigé', async () => {
+  // Mission AUTH-07 : choix du responsable du projet. Google vérifie déjà l'identité : le code par
+  // e-mail n'est demandé que pour la connexion par mot de passe.
+  it('2FA active : Google suffit, aucun code envoyé, session valable', async () => {
     app = buildApp({ authOtp });
     link('analyst');
     const { agent, location } = await googleLogin();
-    expect(location).toBe(`${origin}/login?google=otp`);
-    await agent.get('/api/v1/auth/me').expect(401);
-    expect((await agent.get('/api/v1/auth/login/otp').expect(200)).body).toMatchObject({ otpRequired: true, maskedEmail: 'a•••@example.test' });
-    expect(codes.messages[0]!.to).toBe('analyst@example.test');
-    await agent.post('/api/v1/auth/login/otp').set(csrf).send({ code: codes.lastCode }).expect(200);
+    expect(location).toBe(`${origin}/`);
     await agent.get('/api/v1/auth/me').expect(200);
+    await agent.get('/api/v1/auth/me').expect(200);
+    expect(codes.messages).toHaveLength(0);
+    expect(events('auth.login.success').at(-1)).toMatchObject({ scope: 'google' });
+    const password = request.agent(app);
+    await password.post('/api/v1/auth/login').set(csrf).send({ email: 'analyst@example.test', password: 'auth-02-route-password' }).expect(202);
+    await password.get('/api/v1/auth/me').expect(401);
+    expect(codes.messages).toHaveLength(1);
   });
 
   it('aucun compte créé ni lié par correspondance d’adresse', async () => {

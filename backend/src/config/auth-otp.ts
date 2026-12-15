@@ -14,6 +14,8 @@ export const authOtpEnvironment = {
   AI_SOC_SMTP_USER: z.string().optional(),
   AI_SOC_SMTP_PASSWORD: z.string().optional(),
   AI_SOC_SMTP_FROM: z.string().optional(),
+  // Mission AUTH-07 : hors production, autorise explicitement un vrai serveur d'envoi.
+  AI_SOC_SMTP_ALLOW_REMOTE: z.enum(['true', 'false']).optional(),
 };
 
 export type SmtpConfig = {
@@ -36,6 +38,7 @@ type Values = {
   AI_SOC_SMTP_USER?: string | undefined;
   AI_SOC_SMTP_PASSWORD?: string | undefined;
   AI_SOC_SMTP_FROM?: string | undefined;
+  AI_SOC_SMTP_ALLOW_REMOTE?: 'true' | 'false' | undefined;
 };
 
 const loopbackHosts = new Set(['127.0.0.1', 'localhost', '::1']);
@@ -63,9 +66,16 @@ export function parseAuthOtpConfig(values: Values, isProduction: boolean, otherS
   if (isProduction && security === 'none') {
     throw new Error('Double authentification mal configurée : AI_SOC_SMTP_SECURITY=none est interdit en production');
   }
-  // Hors production, aucun véritable e-mail : seul un serveur de ce poste (Mailpit) est accepté.
+  // Hors production, aucun véritable e-mail par défaut : seul un serveur de ce poste (Mailpit) est
+  // accepté. Mission AUTH-07 : AI_SOC_SMTP_ALLOW_REMOTE=true autorise un vrai serveur (Gmail, par
+  // exemple), seulement chiffré et avec identifiants.
   if (!isProduction && !loopbackHosts.has(host!.toLowerCase())) {
-    throw new Error('Double authentification mal configurée : hors production, AI_SOC_SMTP_HOST doit être local (Mailpit)');
+    if (values.AI_SOC_SMTP_ALLOW_REMOTE !== 'true') {
+      throw new Error('Double authentification mal configurée : hors production, AI_SOC_SMTP_HOST doit être local (Mailpit), sauf avec AI_SOC_SMTP_ALLOW_REMOTE=true');
+    }
+    if (security === 'none' || !values.AI_SOC_SMTP_USER) {
+      throw new Error('Double authentification mal configurée : un serveur SMTP distant exige AI_SOC_SMTP_SECURITY=tls ou starttls, AI_SOC_SMTP_USER et AI_SOC_SMTP_PASSWORD');
+    }
   }
 
   return {

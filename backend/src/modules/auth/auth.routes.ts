@@ -16,7 +16,7 @@ import {
 import type { AccountMailer } from './account.mail.js';
 import type { GoogleClient } from './google.client.js';
 import { createGoogleRouter } from './google.routes.js';
-import { beginOtpLogin, createOtpRouter, openOtpChallenge } from './otp.routes.js';
+import { beginOtpLogin, createOtpRouter } from './otp.routes.js';
 import type { OtpService } from './otp.service.js';
 import { hashPassword, verifyPassword } from './passwords.js';
 import { destroySession, regenerateSession, saveSession } from './session.helpers.js';
@@ -410,9 +410,10 @@ export function createAuthRouter({
     requireSecureLogin,
     currentPasswordLimiter: passwordChangeLimiter,
     renewSession,
+    // Mission AUTH-07 : Google a déjà vérifié l'identité ; aucun code par e-mail n'est demandé. La
+    // session est marquée comme ayant ce second facteur, pour rester valable avec la 2FA active.
     signIn: async (req, user) => {
-      if (otp) return await openOtpChallenge(otp, req, user) ? 'otp' : 'rate_limited';
-      await startSession(req, user, undefined, 'google');
+      await startSession(req, user, 'google');
       return 'authenticated';
     },
   }));
