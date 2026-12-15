@@ -9,7 +9,7 @@ import { validateBody } from '../../shared/http.js';
 import { logSecurityEvent, requestContext } from '../../shared/security-log.js';
 import { createAccountRouter } from './account.routes.js';
 import type { AccountService } from './account.service.js';
-import { changePasswordSchema, loginSchema, type ChangePasswordInput, type LoginInput } from './auth.schemas.js';
+import { changePasswordSchema, loginSchema, signupSchema, type ChangePasswordInput, type LoginInput, type SignupInput } from './auth.schemas.js';
 import type { AccountMailer } from './account.mail.js';
 import type { GoogleClient } from './google.client.js';
 import { createGoogleRouter } from './google.routes.js';
@@ -42,6 +42,9 @@ export const DEFAULT_LOGIN_FAILURES_PER_IP = 20;
 export const DEFAULT_LOGIN_FAILURES_PER_ACCOUNT = 5;
 /** Mission 24C (M24A-05) : essais de l'ancien mot de passe tolérés par compte et par fenêtre. */
 export const DEFAULT_PASSWORD_CHANGE_FAILURES = 5;
+/** Mission AUTH-05 : demandes d'inscription acceptées par adresse IP et par heure. */
+export const SIGNUPS_PER_IP = 5;
+export const SIGNUP_WINDOW_MS = 60 * 60 * 1000;
 
 const cookieName = 'ai-soc.sid';
 const loginRateLimitedMessage = {
@@ -197,7 +200,18 @@ export function createAuthRouter({
       const { email, password } = req.body as LoginInput;
       const user = await users.findByEmail(email);
 
-      if (!user || !user.active) {
+      // Mission AUTH-05 : une demande en attente l'indique, mais seulement avec le bon mot de passe.
+      if (user?.pendingApproval && !user.active) {
+        if (await verifyPassword(user.passwordHash, password)) {
+          logSecurityEvent('auth.login.failure', {
+            level: 'warn', ...requestContext(req), email: user.emailNormalized, userId: user._id.toHexString(), reason: 'pending_approval',
+          });
+          res.status(403).json({
+            error: { code: 'SIGNUP_PENDING', message: 'Votre demande d’inscription attend la validation d’un administrateur.' },
+          });
+          return;
+        }
+      } else if (!user || !user.active) {
         await verifyPassword(await getDummyPasswordHash(), password);
         // Mission 24C (M24A-08) : le motif n'est écrit que dans le journal du serveur ; la réponse
         // au client reste identique dans tous les cas.
@@ -205,7 +219,7 @@ export function createAuthRouter({
           level: 'warn',
           ...requestContext(req),
           email: normalizeEmail(email),
-          reason: user ? 'inactive_account' : 'unknown_account',
+          reason: user ? (user.pendingApproval ? 'invalid_password' : 'inactive_account') : 'unknown_account',
           ...(user ? { userId: user._id.toHexString() } : {}),
         });
         res.status(401).json({
@@ -232,6 +246,42 @@ export function createAuthRouter({
       // Mission AUTH-01 : le mot de passe ne suffit plus ; la session s'ouvre après le code.
       if (otp) await beginOtpLogin(otp, req, res, user);
       else await completeLogin(req, res, user);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  /**
+   * Mission AUTH-05 : demande d'inscription. Le compte créé est inactif, en consultation seule, et
+   * n'ouvre aucune session avant la décision d'un administrateur. La réponse est identique quand
+   * l'adresse est déjà utilisée : elle ne révèle pas l'existence d'un compte.
+   */
+  const signupLimiter = rateLimit({
+    windowMs: SIGNUP_WINDOW_MS,
+    limit: SIGNUPS_PER_IP,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    handler: (req, res) => {
+      logSecurityEvent('auth.signup.rate_limited', { level: 'warn', ...requestContext(req), scope: 'ip' });
+      res.status(429).json({ error: { code: 'SIGNUP_RATE_LIMITED', message: 'Trop de demandes. Réessaie plus tard.' } });
+    },
+  });
+  router.post('/signup', requireSecureLogin, signupLimiter, validateBody(signupSchema), async (req, res, next) => {
+    try {
+      if (!users.createPasswordSignup) throw new Error('Signup unavailable');
+      const { displayName, email, password } = req.body as SignupInput;
+      // Le hachage a lieu dans tous les cas : la durée de réponse ne révèle pas l'existence du compte.
+      const passwordHash = await hashPassword(password);
+      const existing = await users.findByEmail(email);
+      const created = existing ? 'taken' : await users.createPasswordSignup({ email, displayName, passwordHash, at: now() });
+      if (created === 'full') {
+        logSecurityEvent('auth.signup.ignored', { level: 'warn', ...requestContext(req), reason: 'signup_full' });
+        res.status(503).json({ error: { code: 'SIGNUP_FULL', message: 'Les inscriptions sont momentanément suspendues.' } });
+        return;
+      }
+      if (created === 'taken') logSecurityEvent('auth.signup.ignored', { level: 'info', ...requestContext(req), reason: 'email_taken' });
+      else logSecurityEvent('auth.signup.requested', { level: 'info', ...requestContext(req), userId: created._id.toHexString(), role: created.role });
+      res.status(202).json({ status: 'pending' });
     } catch (error) {
       next(error);
     }

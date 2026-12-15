@@ -19,7 +19,7 @@ function messageFor(error: unknown): string {
 
 const linkClass = 'rounded text-sm font-medium text-cyan-300 outline-none transition hover:text-cyan-100 focus-visible:ring-2 focus-visible:ring-cyan-400';
 
-function PublicPage({ title, children }: { title: string; children: ReactNode }) {
+export function PublicPage({ title, children }: { title: string; children: ReactNode }) {
   useEffect(() => {
     const previous = document.title;
     document.title = `${title} · AI-SOC`;

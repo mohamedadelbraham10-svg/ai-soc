@@ -39,6 +39,13 @@ export type EmailChangeInput = z.infer<typeof emailChangeSchema>;
 export type PasswordResetRequestInput = z.infer<typeof passwordResetRequestSchema>;
 export type PasswordResetConfirmInput = z.infer<typeof passwordResetConfirmSchema>;
 
+/** Mission AUTH-05 : demande d'inscription (mêmes limites qu'à la création par un administrateur). */
+export const signupSchema = z
+  .object({ displayName: z.string().trim().min(1).max(100), email: z.email().max(254), password: newPasswordSchema })
+  .strict();
+
+export type SignupInput = z.infer<typeof signupSchema>;
+
 /** Mission AUTH-02 : liaison d'un compte Google. */
 export const googleLinkSchema = z.object({ currentPassword: z.string().min(1).max(128) }).strict();
 

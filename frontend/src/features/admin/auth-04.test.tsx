@@ -44,7 +44,7 @@ describe('AUTH-04 — administration', () => {
     render(<App />);
     const user = userEvent.setup();
 
-    expect(await screen.findByText(/Une inscription avec Google attend/)).toBeInTheDocument();
+    expect(await screen.findByText(/Une demande d’inscription attend/)).toBeInTheDocument();
     const row = screen.getAllByRole('row')[1]!;
     expect(within(row).getByText('nouvelle@gmail.test')).toBeInTheDocument();
     expect(within(row).getByText('En attente')).toBeInTheDocument();
@@ -56,6 +56,6 @@ describe('AUTH-04 — administration', () => {
     expect(call?.[1]?.body).toBe(JSON.stringify({ active }));
     const updated = screen.getByText('nouvelle@gmail.test').closest('tr')!;
     expect(within(updated).getByText(state)).toBeInTheDocument();
-    expect(screen.queryByText(/inscription avec Google attend/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/demande d’inscription attend/i)).not.toBeInTheDocument();
   });
 });

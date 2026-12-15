@@ -1,6 +1,7 @@
 # AUTH-04 — Inscription avec Google, validée par un administrateur
 
-Rapport d'implémentation du 14 décembre 2026. Complète
+Rapport d'implémentation du 14 décembre 2026. Voir aussi l'inscription par formulaire,
+[AUTH-05](auth-05-inscription-formulaire.md). Complète
 [AUTH-02](auth-02-connexion-google.md). La fonction est active dès que la connexion Google l'est ;
 elle n'ajoute ni réglage, ni dépendance, ni collection, ni index.
 

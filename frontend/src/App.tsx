@@ -4,11 +4,12 @@ import AppLayout from './components/AppLayout';
 import { BrandMark, FullPageStatus } from './components/ui';
 import { HideIcon, RetryIcon, ShowIcon } from './components/icons';
 import { Notice } from './components/states';
-import { buttonSecondarySmall } from './components/styles';
+import { buttonSecondary, buttonSecondarySmall } from './components/styles';
 import { ApiError, apiRequest, isServerUnreachable, setSessionExpiredHandler } from './lib/api';
 import { AuthContext, useAuth, type OtpChallenge, type PendingOtp, type SessionUser } from './lib/auth';
 import { clearGoogleResult, googleResult } from './lib/google';
 import GoogleSignIn from './features/auth/GoogleSignIn';
+import SignupPage from './features/auth/SignupPage';
 import OtpStep from './features/auth/OtpStep';
 import { ForgotPasswordPage, ResetPasswordPage } from './features/auth/PasswordResetPages';
 import GoogleAccountPage from './features/account/GoogleAccountPage';
@@ -365,6 +366,7 @@ function LoginPage() {
                 </button>
               </form>
               <GoogleSignIn />
+              <Link className={`${buttonSecondary} mt-3 w-full py-2.5`} to="/signup">S’inscrire</Link>
               <p className="mt-5 text-center">
                 <Link className="rounded text-sm font-medium text-cyan-300 outline-none transition hover:text-cyan-100 focus-visible:ring-2 focus-visible:ring-cyan-400" to="/forgot-password">
                   Mot de passe oublié ?
@@ -398,6 +400,7 @@ function AppRoutes() {
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
+      <Route path="/signup" element={<SignupPage />} />
       <Route path="/forgot-password" element={<ForgotPasswordPage />} />
       <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route element={<RequireSession />}>

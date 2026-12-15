@@ -84,6 +84,8 @@ export interface UserStore {
    * compte Google sert déjà. « full » : trop de demandes attendent une décision.
    */
   createGoogleSignup?(input: { email: string; passwordHash: string; subject: string; at: Date }): Promise<UserDocument | 'taken' | 'full'>;
+  /** Mission AUTH-05 : même demande, avec le nom et le mot de passe choisis par le visiteur. */
+  createPasswordSignup?(input: { email: string; displayName: string; passwordHash: string; at: Date }): Promise<UserDocument | 'taken' | 'full'>;
 }
 
 /** Mission AUTH-04 : demandes en attente au maximum, pour que personne ne puisse remplir la base. */
@@ -262,14 +264,27 @@ export class UserRepository implements UserStore {
   async createGoogleSignup({ email, passwordHash, subject, at }: {
     email: string; passwordHash: string; subject: string; at: Date;
   }): Promise<UserDocument | 'taken' | 'full'> {
-    if (await this.collection.countDocuments({ pendingApproval: true }) >= MAX_PENDING_SIGNUPS) return 'full';
     const emailNormalized = normalizeEmail(email);
+    return this.insertSignup({
+      emailNormalized, displayName: emailNormalized.split('@')[0]!.slice(0, 100), passwordHash, googleLink: { subject, email, linkedAt: at },
+    }, at);
+  }
+
+  createPasswordSignup({ email, displayName, passwordHash, at }: {
+    email: string; displayName: string; passwordHash: string; at: Date;
+  }): Promise<UserDocument | 'taken' | 'full'> {
+    return this.insertSignup({ emailNormalized: normalizeEmail(email), displayName: displayName.trim(), passwordHash }, at);
+  }
+
+  /** Demande d'inscription : compte inactif, en consultation seule, jusqu'à la décision d'un administrateur. */
+  private async insertSignup(
+    fields: Pick<UserDocument, 'emailNormalized' | 'displayName' | 'passwordHash'> & { googleLink?: GoogleLink },
+    at: Date,
+  ): Promise<UserDocument | 'taken' | 'full'> {
+    if (await this.collection.countDocuments({ pendingApproval: true }) >= MAX_PENDING_SIGNUPS) return 'full';
     const user: UserDocument = {
       _id: new ObjectId(),
-      emailNormalized,
-      displayName: emailNormalized.split('@')[0]!.slice(0, 100),
-      passwordHash,
-      googleLink: { subject, email, linkedAt: at },
+      ...fields,
       pendingApproval: true,
       role: 'viewer',
       active: false,

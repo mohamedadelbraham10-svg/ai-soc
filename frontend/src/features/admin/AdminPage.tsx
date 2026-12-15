@@ -163,7 +163,7 @@ export default function AdminPage() {
 
       {pending.length > 0 && (
         <Notice className="mt-5" tone="info">
-          {pending.length === 1 ? 'Une inscription avec Google attend' : `${pending.length} inscriptions avec Google attendent`} votre décision.
+          {pending.length === 1 ? 'Une demande d’inscription attend' : `${pending.length} demandes d’inscription attendent`} votre décision.
           Vérifiez l’adresse et le rôle avant d’accepter.
         </Notice>
       )}
