@@ -20,6 +20,10 @@ const environmentSchema = z.object({
   // Mission 24C : seules deux valeurs. L'API n'écoute que sur 127.0.0.1, donc un proxy de
   // confiance est forcément local ; « true », un nombre ou une liste sont refusés.
   AI_SOC_TRUST_PROXY: z.enum(['false', 'loopback']).default('false'),
+  // Mission DEPLOY-01 : mode hébergé (Render + MongoDB Atlas + Vercel). Absent : tout reste local.
+  AI_SOC_HOSTING: z.enum(['render']).optional(),
+  // Nombre exact de proxys HTTPS devant l'API en mode hébergé (Vercel puis Render : 2).
+  AI_SOC_TRUST_PROXY_HOPS: z.enum(['1', '2', '3']).optional(),
   // Secret partagé Express ↔ FastAPI (signature HMAC des requêtes et des réponses).
   AI_SOC_ML_SHARED_SECRET: z.string().min(32).max(256).optional(),
   // Empreinte SHA-256 attendue du modèle servi par FastAPI (facultative).
@@ -44,7 +48,11 @@ export type AppConfig = {
   /** Origine du service FastAPI, validée par parseMlApiBaseUrl (bouclage local uniquement). */
   mlApiBaseUrl?: string;
   /** Mission 24C : proxy HTTPS de confiance. Absent ou false : X-Forwarded-* est ignoré. */
-  trustProxy?: 'loopback' | false;
+  trustProxy?: 'loopback' | number | false;
+  /** Mission DEPLOY-01 : interface d'écoute. Absente : 127.0.0.1 ; 0.0.0.0 en mode hébergé seulement. */
+  listenHost?: '127.0.0.1' | '0.0.0.0';
+  /** Mission DEPLOY-01 : mode hébergé (Render). Absent : déploiement local. */
+  hosting?: 'render';
   /** Mission 24C : secret de signature HMAC partagé avec FastAPI. */
   mlSharedSecret?: string;
   /** Mission 24C : empreinte SHA-256 attendue du modèle (refus si différente). */
@@ -79,9 +87,19 @@ export function readConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
 
   let mongoUri: string;
   try {
-    mongoUri = parseMongoUri(values.MONGODB_URI);
+    mongoUri = parseMongoUri(values.MONGODB_URI, { allowAtlas: values.AI_SOC_HOSTING === 'render' });
   } catch (error) {
     throw new Error(`Configuration invalide. ${error instanceof Error ? error.message : 'MONGODB_URI'}`, { cause: error });
+  }
+
+  // Mission DEPLOY-01 : en mode hébergé, la confiance est un nombre exact de proxys (Vercel, Render),
+  // jamais « loopback » (aucun proxy local) ; hors de ce mode, le nombre de proxys est refusé.
+  const hosted = values.AI_SOC_HOSTING === 'render';
+  if (hosted && (values.NODE_ENV !== 'production' || values.AI_SOC_TRUST_PROXY !== 'false' || !values.AI_SOC_TRUST_PROXY_HOPS)) {
+    throw new Error('Configuration invalide. En mode hébergé : NODE_ENV=production et AI_SOC_TRUST_PROXY_HOPS obligatoires, AI_SOC_TRUST_PROXY absent');
+  }
+  if (!hosted && values.AI_SOC_TRUST_PROXY_HOPS) {
+    throw new Error('Configuration invalide. AI_SOC_TRUST_PROXY_HOPS est réservé au mode hébergé (AI_SOC_HOSTING=render)');
   }
 
   // Mission 24C : en production, l'API (HTTP sur 127.0.0.1) est forcément derrière un proxy HTTPS
@@ -90,7 +108,7 @@ export function readConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
   if (values.NODE_ENV === 'production') {
     const missing = [
       ...(values.MONGODB_DB ? [] : ['MONGODB_DB']),
-      ...(values.AI_SOC_TRUST_PROXY === 'loopback' ? [] : ['AI_SOC_TRUST_PROXY=loopback']),
+      ...(values.AI_SOC_TRUST_PROXY === 'loopback' || hosted ? [] : ['AI_SOC_TRUST_PROXY=loopback']),
       ...(values.AI_SOC_ML_SHARED_SECRET ? [] : ['AI_SOC_ML_SHARED_SECRET']),
       ...(values.AI_SOC_AUTH_OTP === 'required' ? [] : ['AI_SOC_AUTH_OTP=required']),
     ];
@@ -134,7 +152,10 @@ export function readConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
     sessionStoreHmacKey: values.SESSION_STORE_HMAC_KEY,
     isProduction: values.NODE_ENV === 'production',
     mlApiBaseUrl,
-    trustProxy: values.AI_SOC_TRUST_PROXY === 'loopback' ? 'loopback' : false,
+    trustProxy: hosted
+      ? Number(values.AI_SOC_TRUST_PROXY_HOPS)
+      : values.AI_SOC_TRUST_PROXY === 'loopback' ? 'loopback' : false,
+    ...(hosted ? { hosting: 'render' as const, listenHost: '0.0.0.0' as const } : {}),
     ...(values.AI_SOC_ML_SHARED_SECRET ? { mlSharedSecret: values.AI_SOC_ML_SHARED_SECRET } : {}),
     ...(values.AI_SOC_ML_MODEL_SHA256 ? { mlExpectedModelSha256: values.AI_SOC_ML_MODEL_SHA256 } : {}),
     ...(authOtp ? { authOtp } : {}),

@@ -1,0 +1,15 @@
+# Mission DEPLOY-01 — dépendances d'exécution du service ML dans le conteneur Render.
+# Versions identiques à l'environnement local (services/ml-api/.venv) : le modèle joblib exige
+# exactement la même version de scikit-learn.
+scikit-learn==1.9.1
+numpy==2.5.3
+scipy==1.18.1
+joblib==1.6.0
+narwhals==2.26.0
+threadpoolctl==3.7.0
+cloudpickle==3.1.2
+fastapi==0.165.0
+starlette==1.10.0
+pydantic==2.14.4
+pydantic_core==2.50.5
+uvicorn==0.55.0

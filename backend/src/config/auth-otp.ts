@@ -16,7 +16,13 @@ export const authOtpEnvironment = {
   AI_SOC_SMTP_FROM: z.string().optional(),
   // Mission AUTH-07 : hors production, autorise explicitement un vrai serveur d'envoi.
   AI_SOC_SMTP_ALLOW_REMOTE: z.enum(['true', 'false']).optional(),
+  // Mission DEPLOY-01 : Render gratuit bloque les ports SMTP sortants ; « brevo » envoie les e-mails
+  // par l'API HTTPS de Brevo. L'expéditeur reste AI_SOC_SMTP_FROM (adresse validée chez Brevo).
+  AI_SOC_MAIL_TRANSPORT: z.enum(['smtp', 'brevo']).optional(),
+  AI_SOC_BREVO_API_KEY: z.string().optional(),
 };
+
+export type BrevoConfig = { apiKey: string; from: string };
 
 export type SmtpConfig = {
   host: string;
@@ -27,7 +33,9 @@ export type SmtpConfig = {
   password?: string;
 };
 
-export type AuthOtpConfig = { hmacKey: string; smtp: SmtpConfig };
+export type AuthOtpConfig =
+  | { hmacKey: string; smtp: SmtpConfig; brevo?: undefined }
+  | { hmacKey: string; brevo: BrevoConfig; smtp?: undefined };
 
 type Values = {
   AI_SOC_AUTH_OTP?: 'required' | 'disabled' | undefined;
@@ -39,13 +47,37 @@ type Values = {
   AI_SOC_SMTP_PASSWORD?: string | undefined;
   AI_SOC_SMTP_FROM?: string | undefined;
   AI_SOC_SMTP_ALLOW_REMOTE?: 'true' | 'false' | undefined;
+  AI_SOC_MAIL_TRANSPORT?: 'smtp' | 'brevo' | undefined;
+  AI_SOC_BREVO_API_KEY?: string | undefined;
 };
+
+/** Mission DEPLOY-01 : envoi par l'API HTTPS de Brevo (clé et expéditeur seulement). */
+function parseBrevoConfig(values: Values, otherSecrets: string[]): AuthOtpConfig {
+  const apiKey = values.AI_SOC_BREVO_API_KEY?.trim() ?? '';
+  const invalid = [
+    ...((values.AI_SOC_OTP_HMAC_KEY?.length ?? 0) >= 32 ? [] : ['AI_SOC_OTP_HMAC_KEY (32 caractères au moins)']),
+    ...(/^[\x21-\x7e]{20,200}$/.test(apiKey) ? [] : ['AI_SOC_BREVO_API_KEY']),
+    ...(z.email().safeParse(values.AI_SOC_SMTP_FROM).success ? [] : ['AI_SOC_SMTP_FROM']),
+  ];
+  if (invalid.length > 0) throw new Error(`Double authentification mal configurée : ${invalid.join(', ')}`);
+  if (otherSecrets.includes(values.AI_SOC_OTP_HMAC_KEY!)) {
+    throw new Error('Double authentification mal configurée : AI_SOC_OTP_HMAC_KEY doit être différente des autres secrets');
+  }
+  return { hmacKey: values.AI_SOC_OTP_HMAC_KEY!, brevo: { apiKey, from: values.AI_SOC_SMTP_FROM! } };
+}
 
 const loopbackHosts = new Set(['127.0.0.1', 'localhost', '::1']);
 
 /** undefined : 2FA désactivée. Les messages citent les variables, jamais leurs valeurs. */
 export function parseAuthOtpConfig(values: Values, isProduction: boolean, otherSecrets: string[]): AuthOtpConfig | undefined {
   if (values.AI_SOC_AUTH_OTP !== 'required') return undefined;
+  if (values.AI_SOC_MAIL_TRANSPORT === 'brevo') {
+    // Comme un serveur SMTP distant (AUTH-07) : de vrais e-mails hors production seulement sur accord explicite.
+    if (!isProduction && values.AI_SOC_SMTP_ALLOW_REMOTE !== 'true') {
+      throw new Error('Double authentification mal configurée : hors production, AI_SOC_MAIL_TRANSPORT=brevo exige AI_SOC_SMTP_ALLOW_REMOTE=true');
+    }
+    return parseBrevoConfig(values, otherSecrets);
+  }
 
   const port = Number(values.AI_SOC_SMTP_PORT);
   const security = values.AI_SOC_SMTP_SECURITY;

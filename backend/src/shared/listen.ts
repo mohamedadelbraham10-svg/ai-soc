@@ -1,7 +1,10 @@
 import type { Server } from 'node:http';
 
-/** Ouvre le port sur ce poste uniquement ; échoue avec un message clair si c'est impossible. */
-export function listen(server: Server, port: number): Promise<void> {
+/**
+ * Ouvre le port sur ce poste uniquement ; échoue avec un message clair si c'est impossible.
+ * Mission DEPLOY-01 : 0.0.0.0 seulement en mode hébergé, où le conteneur est derrière le proxy Render.
+ */
+export function listen(server: Server, port: number, host: '127.0.0.1' | '0.0.0.0' = '127.0.0.1'): Promise<void> {
   return new Promise((resolve, reject) => {
     const onError = (error: NodeJS.ErrnoException): void => {
       if (error.code === 'EADDRINUSE') {
@@ -13,7 +16,7 @@ export function listen(server: Server, port: number): Promise<void> {
       }
     };
     server.once('error', onError);
-    server.listen(port, '127.0.0.1', () => {
+    server.listen(port, host, () => {
       server.off('error', onError);
       resolve();
     });

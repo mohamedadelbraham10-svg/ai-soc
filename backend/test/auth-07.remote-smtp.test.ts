@@ -25,7 +25,7 @@ describe('AUTH-07 — serveur d’envoi réel hors production', () => {
       host: 'smtp.gmail.com', port: 465, security: 'tls', from: 'expediteur@gmail.test',
       user: 'expediteur@gmail.test', password: 'mot-de-passe-application',
     });
-    expect(readConfig({ ...base, ...gmail, AI_SOC_SMTP_PORT: '587', AI_SOC_SMTP_SECURITY: 'starttls' }).authOtp?.smtp.security).toBe('starttls');
+    expect(readConfig({ ...base, ...gmail, AI_SOC_SMTP_PORT: '587', AI_SOC_SMTP_SECURITY: 'starttls' }).authOtp?.smtp?.security).toBe('starttls');
   });
 
   it.each([
@@ -48,6 +48,6 @@ describe('AUTH-07 — serveur d’envoi réel hors production', () => {
     expect(readConfig({
       ...base, ...gmail, AI_SOC_SMTP_HOST: '127.0.0.1', AI_SOC_SMTP_PORT: '1025', AI_SOC_SMTP_SECURITY: 'none',
       AI_SOC_SMTP_USER: undefined, AI_SOC_SMTP_PASSWORD: undefined, AI_SOC_SMTP_ALLOW_REMOTE: undefined,
-    }).authOtp?.smtp.host).toBe('127.0.0.1');
+    }).authOtp?.smtp?.host).toBe('127.0.0.1');
   });
 });

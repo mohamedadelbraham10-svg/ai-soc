@@ -62,7 +62,7 @@ describe('AUTH-01 — configuration', () => {
   });
 
   it('obligatoire en production, avec chiffrement SMTP', () => {
-    expect(readConfig(production).authOtp?.smtp.security).toBe('starttls');
+    expect(readConfig(production).authOtp?.smtp?.security).toBe('starttls');
     for (const value of [undefined, 'disabled']) {
       expect(() => readConfig({ ...production, AI_SOC_AUTH_OTP: value })).toThrow('AI_SOC_AUTH_OTP=required');
     }

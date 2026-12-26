@@ -1,0 +1,46 @@
+# Mission DEPLOY-01 — blueprint Render : backend AI-SOC (Express + service ML) en offre gratuite.
+# Les secrets aléatoires sont générés par Render ; les valeurs marquées « sync: false » sont
+# demandées à la création du blueprint (jamais écrites dans le dépôt). Voir deploy/render/README.md.
+services:
+  - type: web
+    name: ai-soc-api
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/v1/health
+    autoDeployTrigger: commit
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: AI_SOC_HOSTING
+        value: render
+      # Vercel (réécriture /api/v1) puis le proxy de Render : deux proxys devant Express.
+      - key: AI_SOC_TRUST_PROXY_HOPS
+        value: "2"
+      - key: MONGODB_DB
+        value: ai_soc_prod
+      - key: AI_SOC_ML_MODEL_SHA256
+        value: ab92edd72a520a76fbb0e5845417c0ee472d475b3cb22ff1f7b1b915c7347a80
+      - key: AI_SOC_AUTH_OTP
+        value: required
+      - key: AI_SOC_MAIL_TRANSPORT
+        value: brevo
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: SESSION_STORE_HMAC_KEY
+        generateValue: true
+      - key: AI_SOC_ML_SHARED_SECRET
+        generateValue: true
+      - key: AI_SOC_OTP_HMAC_KEY
+        generateValue: true
+      # À saisir dans Render (jamais dans le dépôt).
+      - key: MONGODB_URI
+        sync: false
+      - key: FRONTEND_ORIGIN
+        sync: false
+      - key: AI_SOC_BREVO_API_KEY
+        sync: false
+      - key: AI_SOC_SMTP_FROM
+        sync: false

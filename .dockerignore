@@ -1,0 +1,21 @@
+# Mission DEPLOY-01 — seul le nécessaire entre dans l'image Render. Aucun secret (.env).
+**/.env
+**/.env.*
+**/node_modules
+**/dist
+**/.venv
+**/.venv-wsl
+**/__pycache__
+**/.pytest_cache
+.git
+.vscode
+datasets
+docs
+frontend
+services/ml-api/experiments
+services/ml-api/docs
+services/ml-api/tests
+services/ml-api/scripts
+services/ml-api/src/ai_soc_ml/experiments
+*.md
+*.docx

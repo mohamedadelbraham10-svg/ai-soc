@@ -13,6 +13,7 @@ import { AccountRequestRepository, type AccountRequestStore } from './modules/au
 import { AccountService } from './modules/auth/account.service.js';
 import { GoogleClient } from './modules/auth/google.client.js';
 import { createAuthRouter } from './modules/auth/auth.routes.js';
+import { BrevoMailer } from './modules/auth/brevo.mailer.js';
 import { SmtpOtpMailer, type OtpMailer } from './modules/auth/otp.mailer.js';
 import { OtpRepository, type OtpStore } from './modules/auth/otp.repository.js';
 import { OtpService } from './modules/auth/otp.service.js';
@@ -98,7 +99,9 @@ export function createApp({
   // Mission 24C (M24A-01, M24A-03) : réglage toujours explicite. Avec « loopback », Express ne
   // lit X-Forwarded-For / X-Forwarded-Proto que si la connexion vient d'un proxy local ; sinon
   // ces en-têtes, fournis par le client, sont ignorés.
-  app.set('trust proxy', config.trustProxy === 'loopback' ? 'loopback' : false);
+  // Mission DEPLOY-01 : en mode hébergé, un nombre exact de proxys (Vercel puis Render) ; Express
+  // retient alors l'adresse située juste avant eux dans X-Forwarded-For.
+  app.set('trust proxy', typeof config.trustProxy === 'number' || config.trustProxy === 'loopback' ? config.trustProxy : false);
   app.use(helmet());
   app.use(express.json({ limit: '16kb', type: 'application/json' }));
   app.use(createSessionMiddleware(mongoClient, config, sessionMaxAgeMs, sessionStore));
@@ -118,12 +121,13 @@ export function createApp({
   let account: AccountService | undefined;
   let mailer: AccountMailer | undefined;
   if (config.authOtp) {
-    const { hmacKey, smtp } = config.authOtp;
+    const { hmacKey } = config.authOtp;
     const limits = otpStore ?? new OtpRepository(db);
-    const smtpMailer = new SmtpOtpMailer(smtp);
-    mailer = accountMailer ?? smtpMailer;
+    // Mission DEPLOY-01 : Brevo (HTTPS) en mode hébergé, SMTP sinon.
+    const defaultMailer = config.authOtp.brevo ? new BrevoMailer(config.authOtp.brevo) : new SmtpOtpMailer(config.authOtp.smtp);
+    mailer = accountMailer ?? defaultMailer;
     const clock = otpNow ? { now: otpNow } : {};
-    otp = new OtpService({ users, store: limits, mailer: otpMailer ?? smtpMailer, hmacKey, ...clock });
+    otp = new OtpService({ users, store: limits, mailer: otpMailer ?? defaultMailer, hmacKey, ...clock });
     account = new AccountService({
       users,
       store: accountStore ?? new AccountRequestRepository(db),

@@ -25,7 +25,7 @@ async function start(): Promise<void> {
   // sans toucher aux imports en cours du premier (recoverInterruptedImports).
   let handler = starting;
   const server = createServer((req, res) => handler(req, res));
-  await listen(server, config.port);
+  await listen(server, config.port, config.listenHost);
   const mongoClient = new MongoClient(config.mongoUri);
   try {
     handler = await prepareApp(mongoClient, config);
@@ -36,7 +36,7 @@ async function start(): Promise<void> {
     await mongoClient.close();
     throw error;
   }
-  console.info(`AI-SOC API démarrée sur http://127.0.0.1:${config.port}`);
+  console.info(`AI-SOC API démarrée sur http://${config.listenHost ?? '127.0.0.1'}:${config.port}`);
 
   const shutdown = async () => {
     server.close(async () => {
