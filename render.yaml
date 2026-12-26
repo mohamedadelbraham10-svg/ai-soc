@@ -16,9 +16,10 @@ services:
         value: production
       - key: AI_SOC_HOSTING
         value: render
-      # Vercel (réécriture /api/v1) puis le proxy de Render : deux proxys devant Express.
+      # Vercel (réécriture /api/v1), Cloudflare, puis deux relais Render devant Express. Mesuré :
+      # avec 2, le champ « ip » des journaux de sécurité est une adresse Cloudflare.
       - key: AI_SOC_TRUST_PROXY_HOPS
-        value: "2"
+        value: "4"
       - key: MONGODB_DB
         value: ai_soc_prod
       - key: AI_SOC_ML_MODEL_SHA256

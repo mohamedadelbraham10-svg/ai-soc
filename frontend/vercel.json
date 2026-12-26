@@ -5,7 +5,7 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "rewrites": [
-    { "source": "/api/v1/:path*", "destination": "https://ai-soc-api.onrender.com/api/v1/:path*" },
+    { "source": "/api/v1/:path*", "destination": "https://ai-soc-api-37d7.onrender.com/api/v1/:path*" },
     { "source": "/((?!api/).*)", "destination": "/index.html" }
   ],
   "headers": [

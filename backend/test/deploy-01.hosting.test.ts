@@ -70,7 +70,7 @@ describe('DEPLOY-01 — configuration du mode hébergé', () => {
     ['hors production', { NODE_ENV: 'development' }],
     ['sans nombre de proxys', { AI_SOC_TRUST_PROXY_HOPS: undefined }],
     ['avec un proxy local', { AI_SOC_TRUST_PROXY: 'loopback' }],
-    ['nombre de proxys hors bornes', { AI_SOC_TRUST_PROXY_HOPS: '5' }],
+    ['nombre de proxys hors bornes', { AI_SOC_TRUST_PROXY_HOPS: '6' }],
     ['service ML distant', { AI_SOC_ML_API_URL: 'https://ml.example.com' }],
     ['sans secret ML', { AI_SOC_ML_SHARED_SECRET: undefined }],
     ['sans double authentification', { AI_SOC_AUTH_OTP: undefined }],

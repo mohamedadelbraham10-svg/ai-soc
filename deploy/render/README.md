@@ -28,7 +28,7 @@ production :
 |---|---|
 | Express écoute sur `127.0.0.1` | Écoute sur `0.0.0.0` (le conteneur n'est joignable que par le proxy de Render) |
 | MongoDB local uniquement | Uniquement une adresse Atlas `mongodb+srv://` avec identifiants ; `tls=false`, `tlsInsecure`, `proxyHost`… refusés |
-| `AI_SOC_TRUST_PROXY=loopback` obligatoire | Remplacé par `AI_SOC_TRUST_PROXY_HOPS` (nombre exact de proxys : 2) |
+| `AI_SOC_TRUST_PROXY=loopback` obligatoire | Remplacé par `AI_SOC_TRUST_PROXY_HOPS` (nombre exact de proxys, de 1 à 5, mesuré sur le déploiement réel) |
 | Envoi des codes par SMTP | `AI_SOC_MAIL_TRANSPORT=brevo` possible (API HTTPS de Brevo) |
 | Service ML sur `127.0.0.1` | **Inchangé** (même conteneur) |
 | Secret ML, double authentification, `MONGODB_DB` obligatoires | **Inchangé** |
@@ -40,9 +40,12 @@ Tests : `backend/test/deploy-01.hosting.test.ts`.
 - **Mise en veille** : Render gratuit arrête le service après 15 minutes sans requête. Le premier
   accès suivant prend environ une minute. Avant une démonstration, ouvrir l'application quelques
   minutes à l'avance.
-- **Adresse IP des clients** : Express prend l'adresse située avant les deux proxys (Vercel, puis
-  Render). Une personne qui appelle directement l'adresse `onrender.com` peut fausser cette adresse
-  et contourner la limite de tentatives **par IP**. La limite **par compte** reste effective.
+- **Adresse IP des clients** : Express prend l'adresse située avant les proxys (Vercel, Cloudflare,
+  puis deux relais Render : mesuré en regardant le champ `ip` d'un événement `auth.login.failure`).
+  Une valeur trop faible donne l'adresse d'un proxy (Cloudflare) : un seul visiteur pourrait alors
+  bloquer tous les autres. Avec la valeur adaptée au passage par Vercel, une personne qui appelle
+  directement l'adresse `onrender.com` peut fausser cette adresse et contourner la limite de
+  tentatives **par IP**. La limite **par compte** reste effective.
 - **Atlas ouvert à toutes les adresses** (`0.0.0.0/0`) : Render gratuit n'a pas d'adresse IP sortante
   fixe. La base reste protégée par TLS et par un identifiant et un mot de passe forts.
 - Brevo gratuit : 300 e-mails par jour.
@@ -99,8 +102,8 @@ de l'administrateur. L'adresse e-mail doit être réelle : le code de connexion 
 
 ### 5. Vercel
 
-1. Si l'adresse Render n'est pas `https://ai-soc-api.onrender.com`, corriger la destination de la
-   première réécriture dans `frontend/vercel.json`.
+1. Si l'adresse Render n'est pas celle de `frontend/vercel.json` (actuellement
+   `https://ai-soc-api-37d7.onrender.com`), corriger la destination de la première réécriture.
 2. Dans un terminal :
 
    ```powershell

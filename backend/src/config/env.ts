@@ -22,8 +22,9 @@ const environmentSchema = z.object({
   AI_SOC_TRUST_PROXY: z.enum(['false', 'loopback']).default('false'),
   // Mission DEPLOY-01 : mode hébergé (Render + MongoDB Atlas + Vercel). Absent : tout reste local.
   AI_SOC_HOSTING: z.enum(['render']).optional(),
-  // Nombre exact de proxys HTTPS devant l'API en mode hébergé (Vercel puis Render : 2).
-  AI_SOC_TRUST_PROXY_HOPS: z.enum(['1', '2', '3']).optional(),
+  // Nombre exact de proxys devant l'API en mode hébergé : Vercel, Cloudflare puis deux relais Render.
+  // À vérifier sur le déploiement réel (adresse « ip » des journaux de sécurité).
+  AI_SOC_TRUST_PROXY_HOPS: z.enum(['1', '2', '3', '4', '5']).optional(),
   // Secret partagé Express ↔ FastAPI (signature HMAC des requêtes et des réponses).
   AI_SOC_ML_SHARED_SECRET: z.string().min(32).max(256).optional(),
   // Empreinte SHA-256 attendue du modèle servi par FastAPI (facultative).
